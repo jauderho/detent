@@ -30,7 +30,7 @@ serde_json = { workspace = true }
 # it defaults to aws-lc-rs, matching the workspace crypto stack (no ring).
 # `time` enables Account::renewal_info (ARI, RFC 9773); `x509-parser` reads
 # the AKI/serial the ARI identifier needs out of the issued chain.
-instant-acme = { version = "=0.8.5", default-features = false, features = ["aws-lc-rs", "time"] }
+instant-acme = { version = "=0.8.6", default-features = false, features = ["aws-lc-rs", "time"] }
 base64 = { workspace = true }
 # TSIG HMAC (RFC 8945) and the UPDATE message id. Already in the tree through
 # rustls, instant-acme and rcgen.
@@ -53,7 +53,7 @@ tokio = { workspace = true }
 # hickory-client, which moved into hickory-net; hickory-client 0.25.2 (the
 # newest release of that name) pulls hickory-proto 0.25.2, which carries
 # RUSTSEC-2026-0118 and RUSTSEC-2026-0119 (fixed in 0.26.1). ADR-011.
-hickory-net = { version = "=0.26.3", default-features = false, features = ["tokio"], optional = true }
+hickory-net = { version = "=0.26.4", default-features = false, features = ["tokio"], optional = true }
 
 [dev-dependencies]
 # Only for unit fixtures (an AKI-bearing chain for `ari_identifier`, the
