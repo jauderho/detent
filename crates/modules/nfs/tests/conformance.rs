@@ -12,6 +12,9 @@ use proptest::prelude::Strategy;
 /// The stock `/etc/exports` sample.
 const DEFAULT: &str =
     include_str!("../../../../fixtures/nfs/nfs-utils-2.9.2/exports-default.exports");
+/// The per-export I/O modes that nfs-utils 3.2.1 adds.
+const IO_MODES: &str =
+    include_str!("../../../../fixtures/nfs/nfs-utils-3.2.1/exports-io-modes.exports");
 /// Every line terminated with `\r\n`.
 const CRLF: &str = include_str!("../../../../fixtures/nfs/edge/crlf.exports");
 /// A file whose last line has no terminator.
@@ -81,7 +84,7 @@ fn path_probe(value: &str) -> Model {
 
 detent_core::module_conformance!(
     NfsModule,
-    fixtures = [DEFAULT, CRLF, NO_NEWLINE, TABS, UNKNOWN],
+    fixtures = [DEFAULT, IO_MODES, CRLF, NO_NEWLINE, TABS, UNKNOWN],
     model_strategy = model_strategy(),
     injection_probes = [
         option_probe("a\nb"),
@@ -134,7 +137,7 @@ fn model_strategy_reaches_exports_syntax() {
 
 #[test]
 fn fixtures_round_trip_losslessly() {
-    for fixture in [DEFAULT, CRLF, NO_NEWLINE, TABS, UNKNOWN] {
+    for fixture in [DEFAULT, IO_MODES, CRLF, NO_NEWLINE, TABS, UNKNOWN] {
         let doc = NfsModule::parse(fixture);
         assert_eq!(
             doc.as_ref().map(NfsModule::render).ok(),
@@ -164,6 +167,37 @@ fn expect_export(path: &str, clients: &[(&str, &[&str])]) -> Export {
             })
             .collect(),
     }
+}
+
+#[test]
+fn io_modes_fixture_parses_to_its_exports() {
+    assert_eq!(
+        model_of(IO_MODES),
+        Model {
+            entries: vec![
+                expect_export(
+                    "/srv/media",
+                    &[(
+                        "192.168.1.0/24",
+                        &["ro", "sync", "no_subtree_check", "read_io=dontcache"]
+                    )]
+                ),
+                expect_export(
+                    "/srv/vm",
+                    &[(
+                        "192.168.1.10",
+                        &[
+                            "rw",
+                            "sync",
+                            "no_subtree_check",
+                            "read_io=direct",
+                            "write_io=direct"
+                        ]
+                    )]
+                ),
+            ]
+        }
+    );
 }
 
 #[test]

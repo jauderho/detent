@@ -6,10 +6,9 @@ project = "nfs-utils"
 # The assignment's candidate URLs were verified and are dead:
 # `https://git.linux-nfs.org/?p=nfs-utils.git` is 404 and the kernel.org mirror
 # does not exist. This is the live cgit repository; its tag list carries
-# `nfs-utils-2-9-2` as the newest non-rc stable release (2.9.3 exists only as
-# release candidates).
+# `nfs-utils-3-2-1` as the newest non-rc stable release (2026-12-24).
 repo_url = "https://git.linux-nfs.org/?p=steved/nfs-utils.git"
-tracked_version = "2.9.2"
+tracked_version = "3.2.1"
 # Release tags only (the whole tag must match; prereleases do not). Keys are
 # documented in scripts/upstream-watch.sh.
 tag_regex = '^nfs-utils-[0-9]+-[0-9]+(-[0-9]+)?$'
@@ -24,7 +23,8 @@ release_feed = ""
 
 [fixtures]
 # fixtures/nfs/<dir>/ — real samples this version's parser is held to.
-# `nfs-utils-2.9.2` covers the stock `/etc/exports`; `edge` holds the hand-made
+# `nfs-utils-2.9.2` covers the stock `/etc/exports`; `nfs-utils-3.2.1` covers the
+# `read_io=`/`write_io=` options; `edge` holds the hand-made
 # adversarial cases (CRLF, no trailing newline, tabs, kerberos-style options,
 # lines this module does not model).
-dirs = ["nfs-utils-2.9.2", "edge"]
+dirs = ["nfs-utils-2.9.2", "nfs-utils-3.2.1", "edge"]

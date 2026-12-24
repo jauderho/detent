@@ -389,7 +389,7 @@ static DESCRIPTOR: ModuleDescriptor = ModuleDescriptor {
     upstream: Upstream {
         project: "samba",
         repo_url: "https://git.samba.org/samba.git",
-        tracked_version: "4.24.7",
+        tracked_version: "4.25.4",
         // Samba publishes no release atom feed, so the descriptor carries
         // `None` and upstream-watch falls back to comparing tags in `repo_url`.
         release_feed: None,
@@ -525,9 +525,15 @@ const WIDE_LINKS: MessageId = MessageId::new("samba-wide-links");
 /// * `client`/`server smb transports`: Samba 4.23 WHATSNEW "Add support for
 ///   SMB3 over QUIC" and its new-parameters table (`v4-23-stable`); absent from
 ///   `lib/param/loadparm.c` in `v4-22-stable`.
+/// * `persistent handles`, `persistent handles durability` and `continuous
+///   availability`: the parameter table in the Samba 4.25.0 WHATSNEW; absent
+///   from `docs-xml/smbdotconf` in 4.24.7.
 const PARAMETER_SINCE: &[(&str, &str)] = &[
     ("clientsmbtransports", "4.23"),
     ("serversmbtransports", "4.23"),
+    ("persistenthandles", "4.25"),
+    ("persistenthandlesdurability", "4.25"),
+    ("continuousavailability", "4.25"),
 ];
 
 /// Parameters whose value is a command samba runs as root (smb.conf(5)), as
@@ -1936,6 +1942,24 @@ mod tests {
                 Some(version),
             );
             assert_eq!(found, vec![], "{version}");
+        }
+    }
+
+    #[test]
+    fn persistent_handle_parameters_need_samba_4_25() {
+        for key in [
+            "persistent handles",
+            "Persistent Handles Durability",
+            "continuous availability",
+        ] {
+            let severities = |installed| {
+                version_findings(vec![entry(None, key, "no")], Some(installed))
+                    .iter()
+                    .map(|d| d.severity)
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(severities("4.24.7"), vec![Severity::Error], "{key}");
+            assert_eq!(severities("4.25.0"), vec![], "{key}");
         }
     }
 

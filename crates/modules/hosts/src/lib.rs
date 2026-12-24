@@ -220,7 +220,7 @@ static HOSTS_DESCRIPTOR: ModuleDescriptor = ModuleDescriptor {
     upstream: Upstream {
         project: "glibc",
         repo_url: "https://sourceware.org/git/glibc.git",
-        tracked_version: "2.42",
+        tracked_version: "2.44",
         release_feed: None,
         docs: &["https://man7.org/linux/man-pages/man5/hosts.5.html"],
     },

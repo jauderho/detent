@@ -990,7 +990,7 @@ static RESOLVER_DESCRIPTOR: ModuleDescriptor = ModuleDescriptor {
     upstream: Upstream {
         project: "systemd",
         repo_url: "https://github.com/systemd/systemd.git",
-        tracked_version: "257.6",
+        tracked_version: "263",
         release_feed: Some("https://github.com/systemd/systemd/releases.atom"),
         docs: &[
             "https://man7.org/linux/man-pages/man5/resolv.conf.5.html",
@@ -3354,10 +3354,11 @@ mod tests {
             upstream.release_feed,
             Some("https://github.com/systemd/systemd/releases.atom")
         );
-        assert!(UPSTREAM_TOML.contains("tracked_version = \"257.6\""));
+        assert!(UPSTREAM_TOML.contains("tracked_version = \"263\""));
         assert!(
-            UPSTREAM_TOML
-                .contains("dirs = [\"glibc-2.42\", \"resolved-257\", \"unbound-1.24\", \"edge\"]")
+            UPSTREAM_TOML.contains(
+                "dirs = [\"glibc-2.42\", \"resolved-257\", \"resolved-263\", \"unbound-1.24\", \"edge\"]"
+            )
         );
     }
 

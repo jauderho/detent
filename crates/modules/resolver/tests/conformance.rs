@@ -18,6 +18,9 @@ const RESOLV: &str = include_str!("../../../../fixtures/resolver/glibc-2.42/reso
 /// systemd 257's shipped `/etc/systemd/resolved.conf`, with hand-added servers.
 const RESOLVED: &str =
     include_str!("../../../../fixtures/resolver/resolved-257/resolved-default.conf");
+/// The resolved.conf keys that systemd 258 to 263 add, none of them modeled.
+const RESOLVED_NEW_KEYS: &str =
+    include_str!("../../../../fixtures/resolver/resolved-263/resolved-new-keys.conf");
 /// `NLnetLabs` unbound 1.24's stock `unbound.conf` clauses plus a `DoT` forward zone.
 const UNBOUND: &str =
     include_str!("../../../../fixtures/resolver/unbound-1.24/unbound-default.conf");
@@ -204,7 +207,16 @@ fn forward_name_probe(value: &str) -> Model {
 
 detent_core::module_conformance!(
     ResolverModule,
-    fixtures = [RESOLV, RESOLVED, UNBOUND, CRLF, NO_NEWLINE, TABS, UNKNOWN],
+    fixtures = [
+        RESOLV,
+        RESOLVED,
+        RESOLVED_NEW_KEYS,
+        UNBOUND,
+        CRLF,
+        NO_NEWLINE,
+        TABS,
+        UNKNOWN
+    ],
     model_strategy = model_strategy(),
     injection_probes = [
         domain_probe("a\nb"),
@@ -222,7 +234,16 @@ detent_core::module_conformance!(
 /// Every fixture must render back byte for byte.
 #[test]
 fn fixtures_round_trip_losslessly() {
-    for fixture in [RESOLV, RESOLVED, UNBOUND, CRLF, NO_NEWLINE, TABS, UNKNOWN] {
+    for fixture in [
+        RESOLV,
+        RESOLVED,
+        RESOLVED_NEW_KEYS,
+        UNBOUND,
+        CRLF,
+        NO_NEWLINE,
+        TABS,
+        UNKNOWN,
+    ] {
         let doc = ResolverModule::parse(fixture);
         assert_eq!(
             doc.as_ref().map(ResolverModule::render).ok(),

@@ -11,7 +11,7 @@ project = "util-linux"
 repo_url = "https://github.com/util-linux/util-linux.git"
 # The upstream release this module's option set was derived from. Bump only
 # together with new fixtures under fixtures/mounts/<version>/.
-tracked_version = "2.42.3"
+tracked_version = "2.42.4"
 # Release tags only (the whole tag must match; prereleases do not). Keys are
 # documented in scripts/upstream-watch.sh.
 tag_regex = '^v[0-9]+\.[0-9]+(\.[0-9]+)?$'
@@ -24,6 +24,7 @@ docs = ["https://man7.org/linux/man-pages/man5/fstab.5.html"]
 release_feed = "https://github.com/util-linux/util-linux/releases.atom"
 
 [fixtures]
+# fstab(5) is the same in util-linux 2.42.3 and 2.42.4.
 # fixtures/mounts/<dir>/ — real samples this version's parser is held to.
 # `util-linux-2.42.3` covers the stock `/etc/fstab` shape (UUID specs,
 # comments, hand-aligned columns); `edge` holds the hand-made adversarial

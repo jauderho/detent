@@ -2,11 +2,11 @@
 # Kept in sync with `DESCRIPTOR.upstream` in src/lib.rs — the unit test
 # `upstream_toml_matches_the_descriptor` fails when the two disagree.
 # Verified live: `git ls-remote --tags https://github.com/systemd/systemd.git`
-# lists `v261.3` as the newest non-rc tag (2026-09-17).
+# lists `v263` as the newest non-rc tag (2026-12-24).
 
 project = "systemd"
 repo_url = "https://github.com/systemd/systemd.git"
-tracked_version = "261.3"
+tracked_version = "263"
 # Release tags only (the whole tag must match; prereleases do not). Keys are
 # documented in scripts/upstream-watch.sh.
 tag_regex = '^v[0-9]+(\.[0-9]+)?$'
@@ -20,6 +20,8 @@ docs = [
 release_feed = "https://github.com/systemd/systemd/releases.atom"
 
 [fixtures]
+# systemd 262 and 263 add networkd keys and rename `IPv6ProxyNDPAddress=`. This
+# module models none of them, so they stay as the user wrote them.
 # fixtures/network/<dir>/ — real samples this version's parser is held to.
 # `systemd-261` covers stock `systemd-networkd` `.network` files at systemd
 # 261.3; `network-manager-1.52` covers `NetworkManager` keyfiles;

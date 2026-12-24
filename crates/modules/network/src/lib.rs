@@ -1807,7 +1807,7 @@ static DESCRIPTOR: ModuleDescriptor = ModuleDescriptor {
     upstream: Upstream {
         project: "systemd",
         repo_url: "https://github.com/systemd/systemd.git",
-        tracked_version: "261.3",
+        tracked_version: "263",
         release_feed: Some("https://github.com/systemd/systemd/releases.atom"),
         docs: &[
             "https://www.freedesktop.org/software/systemd/man/latest/systemd.network.html",

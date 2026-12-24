@@ -1,0 +1,4 @@
+# /etc/exports with the per-export I/O modes of nfs-utils 3.2.1.
+
+/srv/media 192.168.1.0/24(ro,sync,no_subtree_check,read_io=dontcache)
+/srv/vm 192.168.1.10(rw,sync,no_subtree_check,read_io=direct,write_io=direct)
