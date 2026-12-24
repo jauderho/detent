@@ -142,15 +142,15 @@ async fn a_tls13_client_negotiates_tls13_and_h2() -> TestResult {
     running.shutdown().await
 }
 
-/// PLAN §2.7: the bootstrap certificate's key is ECDSA on P-256.
+/// PLAN §2.7: the bootstrap certificate's key is ECDSA on P-384.
 #[test]
-fn the_bootstrap_certificate_key_is_ecdsa_p256() -> TestResult {
+fn the_bootstrap_certificate_key_is_ecdsa_p384() -> TestResult {
     use x509_parser::prelude::{FromDer as _, X509Certificate};
 
     /// id-ecPublicKey, RFC 5480.
     const OID_EC_PUBLIC_KEY: &str = "1.2.840.10045.2.1";
-    /// secp256r1 / prime256v1, RFC 5480.
-    const OID_P256: &str = "1.2.840.10045.3.1.7";
+    /// secp384r1, RFC 5480.
+    const OID_P384: &str = "1.3.132.0.34";
 
     let pair = bootstrap_self_signed(&[HOST.to_owned()])?;
     let (rest, cert) = X509Certificate::from_der(pair.cert_der())?;
@@ -163,7 +163,7 @@ fn the_bootstrap_certificate_key_is_ecdsa_p256() -> TestResult {
         .as_ref()
         .ok_or("no curve parameter")?
         .as_oid()?;
-    assert_eq!(curve.to_id_string(), OID_P256);
+    assert_eq!(curve.to_id_string(), OID_P384);
     Ok(())
 }
 
@@ -520,6 +520,37 @@ async fn a_served_connection_outlives_the_first_request_deadline() -> TestResult
     drop(stop);
     let _ = tokio::time::timeout(Duration::from_secs(2), task).await;
     Ok(())
+}
+
+/// A client that offers only one classical curve: P-384 is served, P-256 is
+/// refused (owner, 2026-12-24).
+#[tokio::test]
+async fn key_exchange_serves_p384_and_refuses_p256() -> TestResult {
+    use rustls::NamedGroup;
+
+    #[cfg(feature = "crypto-aws-lc")]
+    let backend = rustls::crypto::aws_lc_rs::default_provider;
+    #[cfg(not(feature = "crypto-aws-lc"))]
+    let backend = rustls::crypto::ring::default_provider;
+
+    let running = start(8).await?;
+    for (group, served) in [
+        (NamedGroup::secp256r1, false),
+        (NamedGroup::secp384r1, true),
+    ] {
+        let mut provider = backend();
+        provider.kx_groups.retain(|each| each.name() == group);
+        assert_eq!(provider.kx_groups.len(), 1, "{group:?}");
+
+        let mut roots = RootCertStore::empty();
+        roots.add(CertificateDer::from(running.cert.cert_der().to_vec()))?;
+        let config = ClientConfig::builder_with_provider(Arc::new(provider))
+            .with_protocol_versions(&[&rustls::version::TLS13])?
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+        assert_eq!(connect(&running, config).await.is_ok(), served, "{group:?}");
+    }
+    running.shutdown().await
 }
 
 /// PLAN §2.7: the key exchange prefers `X25519MLKEM768`. rustls picks the

@@ -37,7 +37,7 @@ use detent_core::diag::MessageId;
 use detent_platform::fs::atomic::{AtomicError, WriteRequest, write_atomic};
 use rcgen::{
     CertificateParams, DnType, ExtendedKeyUsagePurpose, IsCa, KeyPair, KeyUsagePurpose,
-    PKCS_ECDSA_P256_SHA256,
+    PKCS_ECDSA_P384_SHA384,
 };
 use rustls::crypto::CryptoProvider;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
@@ -156,12 +156,18 @@ impl TlsError {
 /// When both backends are compiled in, aws-lc-rs takes precedence. Keeping the
 /// provider local avoids mutating rustls process-global state when a library
 /// caller only needs one certificate or server configuration.
+///
+/// The P-256 key exchange group is removed (owner, 2026-12-24): `X25519MLKEM768`,
+/// `X25519` and P-384 stay.
 #[must_use]
 pub fn crypto_provider() -> Arc<CryptoProvider> {
     #[cfg(feature = "crypto-aws-lc")]
-    let provider = rustls::crypto::aws_lc_rs::default_provider();
+    let mut provider = rustls::crypto::aws_lc_rs::default_provider();
     #[cfg(all(feature = "crypto-ring", not(feature = "crypto-aws-lc")))]
-    let provider = rustls::crypto::ring::default_provider();
+    let mut provider = rustls::crypto::ring::default_provider();
+    provider
+        .kx_groups
+        .retain(|group| group.name() != rustls::NamedGroup::secp256r1);
     Arc::new(provider)
 }
 
@@ -623,7 +629,7 @@ pub fn server_config_from_store(
 // Bootstrap certificate
 // ---------------------------------------------------------------------------
 
-/// Generate a fresh self-signed ECDSA P-256 certificate valid for
+/// Generate a fresh self-signed ECDSA P-384 certificate valid for
 /// [`BOOTSTRAP_VALIDITY_DAYS`] days.
 ///
 /// The subject alternative names are `hostnames` plus `localhost`,
@@ -665,7 +671,7 @@ pub fn bootstrap_self_signed(hostnames: &[String]) -> Result<CertifiedKeyPair, T
         .checked_add(Duration::days(BOOTSTRAP_VALIDITY_DAYS))
         .unwrap_or(not_before);
 
-    let key = KeyPair::generate_for(&PKCS_ECDSA_P256_SHA256)?;
+    let key = KeyPair::generate_for(&PKCS_ECDSA_P384_SHA384)?;
     let cert = params.self_signed(&key)?;
     Ok(CertifiedKeyPair::new(
         cert.der().to_vec(),
@@ -1328,7 +1334,7 @@ mod tests {
 
     #[test]
     fn an_expiring_bootstrap_pair_is_regenerated() -> R {
-        use rcgen::{CertificateParams, KeyPair, PKCS_ECDSA_P256_SHA256};
+        use rcgen::{CertificateParams, KeyPair, PKCS_ECDSA_P384_SHA384};
         use time::{Duration, OffsetDateTime};
 
         fn custom_pair(
@@ -1338,7 +1344,7 @@ mod tests {
             let mut params = CertificateParams::new(vec!["box.example".to_owned()])?;
             params.not_before = not_before;
             params.not_after = not_after;
-            let key = KeyPair::generate_for(&PKCS_ECDSA_P256_SHA256)?;
+            let key = KeyPair::generate_for(&PKCS_ECDSA_P384_SHA384)?;
             let cert = params.self_signed(&key)?;
             Ok(CertifiedKeyPair::new(
                 cert.der().to_vec(),
@@ -1574,7 +1580,7 @@ mod tests {
     /// not `UTCTime`; both must read back to the same instant.
     #[test]
     fn a_generalized_time_validity_is_read() -> R {
-        use rcgen::{CertificateParams, KeyPair, PKCS_ECDSA_P256_SHA256};
+        use rcgen::{CertificateParams, KeyPair, PKCS_ECDSA_P384_SHA384};
         use time::OffsetDateTime;
 
         let not_before = 1_577_836_800; // 2020-01-01T00:00:00Z, UTCTime
@@ -1582,7 +1588,7 @@ mod tests {
         let mut params = CertificateParams::new(vec!["box.example".to_owned()])?;
         params.not_before = OffsetDateTime::from_unix_timestamp(not_before)?;
         params.not_after = OffsetDateTime::from_unix_timestamp(not_after)?;
-        let key = KeyPair::generate_for(&PKCS_ECDSA_P256_SHA256)?;
+        let key = KeyPair::generate_for(&PKCS_ECDSA_P384_SHA384)?;
         let cert = params.self_signed(&key)?;
         assert_eq!(validity_unix(cert.der()), Some((not_before, not_after)));
         Ok(())
