@@ -1439,7 +1439,7 @@
           {
             "name": "backup_id",
             "in": "path",
-            "description": "Index into `GET .../backups`",
+            "description": "An `id` from `GET .../backups`",
             "required": true,
             "schema": {
               "type": "integer",
@@ -2279,13 +2279,24 @@
             "description": "Modification time, seconds since the Unix epoch.",
             "minimum": 0
           },
+          "current_hash": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Sha256Digest",
+                "description": "Digest of the target's contents now, `None` when there is no readable\nfile. A caller sends it back as what it expects a restore to replace."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "digest": {
             "$ref": "#/components/schemas/Sha256Digest",
             "description": "Digest of the backed-up contents."
           },
           "id": {
             "$ref": "#/components/schemas/BackupId",
-            "description": "Index into this listing, for [`Request::Restore`]."
+            "description": "Names this backup in [`Request::Restore`]. It stays the same when\nother backups come and go."
           },
           "len": {
             "type": "integer",
@@ -3278,13 +3289,13 @@
       "RestoreRequest": {
         "type": "object",
         "description": "The body of `POST /api/v1/modules/{id}/backups/{backup_id}/restore`.",
-        "required": [
-          "expected_hash"
-        ],
         "properties": {
           "expected_hash": {
-            "type": "string",
-            "description": "Digest the caller last read, as 64 lowercase hex characters.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The backup's `current_hash` from the listing, as 64 lowercase hex\ncharacters. Null or absent means that the file does not exist.",
             "maxLength": 64,
             "minLength": 64
           }
@@ -3299,6 +3310,17 @@
           "new_hash"
         ],
         "properties": {
+          "commit": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PendingCommit",
+                "description": "The commit-confirm window, when the module asks for one."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "new_hash": {
             "type": "string",
             "description": "Digest now on disk, 64 lowercase hex characters."

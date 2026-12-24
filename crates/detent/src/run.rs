@@ -44,7 +44,7 @@ use detent_platform::fs::atomic::Sha256Digest;
 use detent_platform::host::Detected;
 use detent_platform::privsep::allowlist::{Allowlist, Config, DEFAULT_STATE_ROOT};
 use detent_platform::privsep::monitor::{ExitReason, Hooks, Monitor, MonitorError, StateLock};
-use detent_platform::privsep::proto::{BackupId, CommitId};
+use detent_platform::privsep::proto::{BackupId, CommitId, ExpectedFile};
 use detent_platform::privsep::spawn::{DEFAULT_WORKER_USER, is_root};
 use detent_platform::privsep::transport::Channel;
 use detent_platform::privsep::worker::Client;
@@ -652,7 +652,8 @@ pub fn operation_for(cli: &Cli, input: &mut dyn Read) -> Result<Operation, Usage
             BackupAction::Restore { module, backup_id } => Operation::Restore {
                 id: module.clone(),
                 backup_id: BackupId(*backup_id),
-                expected_hash: None,
+                expected: ExpectedFile::Any,
+                commit_confirm: false,
             },
         }),
         Some(Command::Audit(args)) => Ok(Operation::AuditQuery(AuditQuery {
@@ -3907,7 +3908,8 @@ mod tests {
             Operation::Restore {
                 id: crate::tests_support::MODULE.to_owned(),
                 backup_id: detent_platform::privsep::proto::BackupId(0),
-                expected_hash: None,
+                expected: detent_platform::privsep::proto::ExpectedFile::Any,
+                commit_confirm: true,
             },
             Operation::ServiceAction {
                 id: crate::tests_support::MODULE.to_owned(),
@@ -3995,7 +3997,8 @@ mod tests {
             Operation::Restore {
                 id: module.clone(),
                 backup_id: backup,
-                expected_hash: None,
+                expected: detent_platform::privsep::proto::ExpectedFile::Any,
+                commit_confirm: true,
             },
             false,
         )?;

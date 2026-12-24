@@ -42,9 +42,9 @@ use detent_platform::privsep::monitor::{
     CheckRunner, ExitReason, HookError, Hooks, Monitor, MonitorError, ServiceControl,
 };
 use detent_platform::privsep::proto::{
-    BackupId, BindingId, CheckId, CheckOutcome, CommitId, MountOutcome, MountState, PendingService,
-    ProtoError, Request, Response, ServiceAction as WireServiceAction, ServiceOutcome, TargetId,
-    UnitState, UnitStatus,
+    BackupId, BindingId, CheckId, CheckOutcome, CommitId, ExpectedFile, MountOutcome, MountState,
+    PendingService, ProtoError, Request, Response, ServiceAction as WireServiceAction,
+    ServiceOutcome, TargetId, UnitState, UnitStatus,
 };
 use detent_platform::privsep::transport::Channel;
 use detent_platform::privsep::worker::{Client, ClientError};
@@ -992,7 +992,8 @@ fn an_unknown_module_id_is_refused_before_any_io() -> TestResult {
         Operation::Restore {
             id: "nope".to_owned(),
             backup_id: BackupId(0),
-            expected_hash: None,
+            expected: ExpectedFile::Any,
+            commit_confirm: true,
         },
         Operation::Apply {
             id: "nope".to_owned(),
@@ -2840,7 +2841,8 @@ fn backups_are_listed_and_restored() -> TestResult {
     let outcome = fx.run(Operation::Restore {
         id: MODULE.to_owned(),
         backup_id,
-        expected_hash: None,
+        expected: ExpectedFile::Any,
+        commit_confirm: true,
     })?;
     let OpOutcome::Restored { new_hash, .. } = outcome else {
         return Err("Restore must answer with the restored digest".into());
@@ -2882,7 +2884,8 @@ fn restore_rejects_a_stale_target_hash() -> TestResult {
         fx.run(Operation::Restore {
             id: MODULE.to_owned(),
             backup_id: backups.first().ok_or("one backup")?.id,
-            expected_hash: Some(stale),
+            expected: ExpectedFile::Digest(stale),
+            commit_confirm: true,
         }),
         Err(OpsError::HashConflict { .. })
     ));
@@ -2897,7 +2900,8 @@ fn restoring_an_id_that_does_not_exist_fails_and_is_audited() -> TestResult {
         fx.run(Operation::Restore {
             id: MODULE.to_owned(),
             backup_id: BackupId(99),
-            expected_hash: None,
+            expected: ExpectedFile::Any,
+            commit_confirm: true,
         }),
         Err(OpsError::Privsep(_))
     ));
@@ -2908,6 +2912,77 @@ fn restoring_an_id_that_does_not_exist_fails_and_is_audited() -> TestResult {
         records.first().map(|r| r.result),
         Some(AuditResult::Started)
     );
+    fx.finish()
+}
+
+/// Restore under a module that asks for commit-confirm: `window` says whether
+/// the caller can keep a window open.
+fn restore_with_window(
+    window: bool,
+) -> Result<(Harness, Option<detent_ops::report::PendingCommit>), Box<dyn std::error::Error>> {
+    let mut fx = harness(
+        b"v1\n",
+        Setup {
+            shape: Shape {
+                commit_confirm: true,
+                ..Shape::default()
+            },
+            ..Setup::default()
+        },
+    )?;
+    fx.run(apply("v2\n", None))?;
+    let armed = fx.engine.pending_commit()?.ok_or("the apply armed")?;
+    fx.run(Operation::ConfirmCommit {
+        commit_id: armed.commit_id,
+    })?;
+    let OpOutcome::Backups(backups) = fx.run(Operation::ListBackups {
+        id: MODULE.to_owned(),
+    })?
+    else {
+        return Err("ListBackups must answer with a listing".into());
+    };
+    let backup = backups.first().ok_or("one backup")?;
+    assert_eq!(backup.current_hash, Some(fx.digest()?));
+    let OpOutcome::Restored { commit, .. } = fx.run(Operation::Restore {
+        id: MODULE.to_owned(),
+        backup_id: backup.id,
+        expected: ExpectedFile::Digest(fx.digest()?),
+        commit_confirm: window,
+    })?
+    else {
+        return Err("Restore must answer with what it restored".into());
+    };
+    assert_eq!(fx.contents()?, "v1\n");
+    Ok((fx, commit))
+}
+
+#[test]
+fn a_restore_opens_a_window_that_a_rollback_undoes() -> TestResult {
+    let (mut fx, commit) = restore_with_window(true)?;
+    let commit = commit.ok_or("the restore opened a window")?;
+    assert_eq!(fx.engine.pending_commit()?, Some(commit.clone()));
+    // A second change waits for the first, as for an apply.
+    assert!(matches!(
+        fx.run(Operation::Restore {
+            id: MODULE.to_owned(),
+            backup_id: BackupId(0),
+            expected: ExpectedFile::Any,
+            commit_confirm: true,
+        }),
+        Err(OpsError::CommitPending(id)) if id == commit.commit_id
+    ));
+    fx.run(Operation::RollbackCommit {
+        commit_id: commit.commit_id,
+    })?;
+    assert_eq!(fx.contents()?, "v2\n");
+    fx.finish()
+}
+
+#[test]
+fn a_one_shot_restore_opens_no_window() -> TestResult {
+    let (mut fx, commit) = restore_with_window(false)?;
+    assert_eq!(commit, None);
+    assert!(fx.engine.pending_commit()?.is_none());
     fx.finish()
 }
 

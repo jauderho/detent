@@ -18,7 +18,7 @@ use detent_ops::{
     OpOutcome, OpsError, ServiceCommand, audit::AuditQuery, identity::Identity, op::Operation,
 };
 use detent_platform::fs::Sha256Digest;
-use detent_platform::privsep::proto::{BackupId, CommitId};
+use detent_platform::privsep::proto::{BackupId, CommitId, ExpectedFile};
 use rmcp::{
     handler::server::{
         ServerHandler,
@@ -277,13 +277,12 @@ pub struct CommitParams {
 pub struct RestoreParams {
     /// Module id.
     pub id: String,
-    /// Index into the listing `list_backups` returned.
+    /// An id from the listing `list_backups` returned.
     pub backup_id: u32,
-    /// Digest the caller last read for the target, as 64 lowercase hex.
-    /// Required (409 on mismatch): a stale caller must `get` then `plan`
-    /// before it may restore, so a concurrent `apply` is never silently
-    /// overwritten.
-    pub expected_hash: String,
+    /// The backup's `current_hash` from that listing, as 64 lowercase hex.
+    /// Null or absent means that the file does not exist. A mismatch is
+    /// refused (409), so a concurrent `apply` is never silently overwritten.
+    pub expected_hash: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
@@ -519,9 +518,9 @@ fn parse_hash(hex: &str) -> Result<Sha256Digest, AuthError> {
 mod tools {
     use super::{
         ApplyParams, AuditQueryParams, BackupId, CallToolResult, CommitId, CommitParams,
-        EmptyParams, ErrorData, GetModuleParams, McpServer, ModelParams, ModuleIdParams, Operation,
-        RestoreParams, ServiceActionParams, ServiceCommand, SyncTool, ToolBase, UpdateApplyParams,
-        bad_request, json_text, op_err, parse_hash,
+        EmptyParams, ErrorData, ExpectedFile, GetModuleParams, McpServer, ModelParams,
+        ModuleIdParams, Operation, RestoreParams, ServiceActionParams, ServiceCommand, SyncTool,
+        ToolBase, UpdateApplyParams, bad_request, json_text, op_err, parse_hash,
     };
     use std::borrow::Cow;
 
@@ -754,11 +753,18 @@ mod tools {
     }
     impl SyncTool<McpServer> for Restore {
         fn invoke(server: &McpServer, p: Self::Parameter) -> Result<Self::Output, Self::Error> {
-            let expected_hash = parse_hash(&p.expected_hash).map_err(|e| bad_request(&e))?;
+            let expected = p
+                .expected_hash
+                .as_deref()
+                .map(parse_hash)
+                .transpose()
+                .map_err(|e| bad_request(&e))?
+                .map_or(ExpectedFile::Absent, ExpectedFile::Digest);
             let op = Operation::Restore {
                 id: p.id,
                 backup_id: BackupId(p.backup_id),
-                expected_hash: Some(expected_hash),
+                expected,
+                commit_confirm: true,
             };
             server.check_auth(server.presented.as_deref(), &op)?;
             let outcome = server.executor.execute(op).map_err(|e| op_err(&e))?;

@@ -487,7 +487,7 @@ pub enum BackupAction {
     Restore {
         /// Module id.
         module: String,
-        /// Index from `backup list`.
+        /// Id from `backup list`.
         backup_id: u32,
     },
 }

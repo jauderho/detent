@@ -5,6 +5,21 @@ A running handoff log, so another agent can pick the work up cold.
 file is the rolling state**. Append a dated entry at the top of the log when a
 phase or a self-contained piece of work finishes.
 
+## 2026-12-24 - Restore names the right backup and can be undone
+
+- A backup id is a digest over the target and the backup's name, not a position
+  in the list. Before, a new backup made an old id name another backup.
+- A listed backup carries `current_hash`. A restore checks it against the
+  backup's own file, in the monitor. Before, it checked the detected file.
+- A deleted file can be restored: `expected_hash` is `null`. Before, the API
+  refused and the console button did nothing.
+- A restore opens a commit-confirm window when the module asks for one, and
+  reloads unit files when the module asks for that. The CLI opens no window,
+  because it ends before the operator can confirm.
+- Restored contents are not validated: a file edited by hand must stay
+  restorable, and the window covers a mistake.
+- `PROTO_VERSION` is 5.
+
 ## 2026-12-24 - Commit-confirm survives a failure in the middle
 
 - A journaled write that the worker never armed is undone when the monitor

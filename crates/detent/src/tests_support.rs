@@ -365,10 +365,12 @@ pub fn every_outcome() -> Vec<OpOutcome> {
             created_unix_s: 1_772_000_000,
             digest: digest(),
             len: 42,
+            current_hash: None,
         }]),
         OpOutcome::Restored {
             target: TargetId(0),
             new_hash: digest(),
+            commit: None,
         },
         OpOutcome::Status(ServiceStatus {
             unit: "fake.service".to_owned(),

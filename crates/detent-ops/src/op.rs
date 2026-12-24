@@ -22,7 +22,9 @@ use std::time::Duration;
 
 use detent_core::descriptor::ServiceAction as CoreServiceAction;
 use detent_platform::fs::atomic::Sha256Digest;
-use detent_platform::privsep::proto::{BackupId, CommitId, ServiceAction as WireServiceAction};
+use detent_platform::privsep::proto::{
+    BackupId, CommitId, ExpectedFile, ServiceAction as WireServiceAction,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -159,11 +161,14 @@ pub enum Operation {
     Restore {
         /// Module id.
         id: String,
-        /// Index into the listing [`Operation::ListBackups`] returned.
+        /// An id from the listing [`Operation::ListBackups`] returned.
         backup_id: BackupId,
-        /// Digest the caller last read. A mismatch is refused rather than
-        /// restoring a backup over a newer edit.
-        expected_hash: Option<Sha256Digest>,
+        /// What the caller last saw at the backup's target. A mismatch is
+        /// refused rather than restoring a backup over a newer edit.
+        expected: ExpectedFile,
+        /// Open a commit-confirm window when the module asks for one. A
+        /// one-shot caller cannot keep a window open, so it sends `false`.
+        commit_confirm: bool,
     },
     /// The run state of the module's service.
     ServiceStatus {
@@ -335,7 +340,9 @@ impl Operation {
 mod tests {
     use super::{DEFAULT_CONFIRM, OpKind, Operation, ServiceCommand};
     use detent_core::descriptor::ServiceAction as CoreServiceAction;
-    use detent_platform::privsep::proto::{BackupId, CommitId, ServiceAction as WireServiceAction};
+    use detent_platform::privsep::proto::{
+        BackupId, CommitId, ExpectedFile, ServiceAction as WireServiceAction,
+    };
     use serde_json::json;
     use std::time::Duration;
 
@@ -374,7 +381,8 @@ mod tests {
             Operation::Restore {
                 id: "hosts".to_owned(),
                 backup_id: BackupId(0),
-                expected_hash: None,
+                expected: ExpectedFile::Any,
+                commit_confirm: true,
             },
             Operation::ServiceStatus {
                 id: "hosts".to_owned(),

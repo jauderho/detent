@@ -200,7 +200,10 @@ impl Renderer<'_> {
                 ],
             ),
             OpOutcome::Backups(ref backups) => self.backups(out, backups),
-            OpOutcome::Restored { target, new_hash } => self.line(
+            // The CLI opens no window for a restore, so `commit` is empty.
+            OpOutcome::Restored {
+                target, new_hash, ..
+            } => self.line(
                 out,
                 MessageId::new("cli-restored"),
                 &[
@@ -1206,6 +1209,7 @@ mod tests {
             &OpOutcome::Restored {
                 target: TargetId(0),
                 new_hash: Sha256Digest::of(b"x"),
+                commit: None,
             },
             false,
         )?;

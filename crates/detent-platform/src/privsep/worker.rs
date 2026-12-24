@@ -12,9 +12,10 @@
 use crate::fs::atomic::Sha256Digest;
 
 use super::proto::{
-    BackupId, BackupInfo, BindingId, BindingInfo, CheckId, CheckOutcome, CommitId, HelloAck,
-    ModuleId, MountOutcome, PROTO_VERSION, PathKind, PendingService, ProtoError, Request, Response,
-    ServiceAction, ServiceOutcome, TargetContents, TargetId, TargetInfo, UnitStatus, WriteReceipt,
+    BackupId, BackupInfo, BindingId, BindingInfo, CheckId, CheckOutcome, CommitId, ExpectedFile,
+    HelloAck, ModuleId, MountOutcome, PROTO_VERSION, PathKind, PendingService, ProtoError, Request,
+    Response, ServiceAction, ServiceOutcome, TargetContents, TargetId, TargetInfo, UnitStatus,
+    WriteReceipt,
 };
 use super::transport::{Channel, ChannelError};
 
@@ -307,14 +308,22 @@ impl Client {
     ///
     /// # Errors
     ///
-    /// As [`Client::read_target`].
+    /// As [`Client::write_target`].
     pub fn restore(
         &mut self,
         module: ModuleId,
         backup: BackupId,
-    ) -> Result<(TargetId, Sha256Digest), ClientError> {
-        match self.checked_call(&Request::Restore { module, backup })? {
-            Response::Restored { target, new_digest } => Ok((target, new_digest)),
+        expected: ExpectedFile,
+        journal: bool,
+    ) -> Result<WriteReceipt, ClientError> {
+        let request = Request::Restore {
+            module,
+            backup,
+            expected,
+            journal,
+        };
+        match self.checked_call(&request)? {
+            Response::Restored(receipt) => Ok(receipt),
             other => Err(unexpected("Restored", &other)),
         }
     }
@@ -465,7 +474,7 @@ const fn variant_name(response: &Response) -> &'static str {
         Response::Checked(_) => "Checked",
         Response::Serviced(_) => "Serviced",
         Response::Backups(_) => "Backups",
-        Response::Restored { .. } => "Restored",
+        Response::Restored(_) => "Restored",
         Response::ConfirmTimerStarted { .. } => "ConfirmTimerStarted",
         Response::Committed { .. } => "Committed",
         Response::ShuttingDown => "ShuttingDown",
@@ -486,9 +495,10 @@ mod tests {
     use super::{Client, ClientError};
     use crate::fs::atomic::Sha256Digest;
     use crate::privsep::proto::{
-        BackupId, BindingId, CheckId, CheckOutcome, CommitId, HelloAck, ModuleId, MountOutcome,
-        MountState, PROTO_VERSION, PathKind, ProtoError, Request, Response, ServiceAction,
-        ServiceOutcome, TargetContents, TargetId, UnitState, UnitStatus, WriteReceipt,
+        BackupId, BindingId, CheckId, CheckOutcome, CommitId, ExpectedFile, HelloAck, ModuleId,
+        MountOutcome, MountState, PROTO_VERSION, PathKind, ProtoError, Request, Response,
+        ServiceAction, ServiceOutcome, TargetContents, TargetId, UnitState, UnitStatus,
+        WriteReceipt,
     };
     use crate::privsep::transport::Channel;
     use std::thread;
@@ -787,7 +797,7 @@ mod tests {
     fn restore_reports_unexpected_for_a_wrong_response() -> Result<(), Box<dyn std::error::Error>> {
         let (mut client, handle) = client_with_scripted_reply(Response::Backups(Vec::new()))?;
         assert!(matches!(
-            client.restore(ModuleId(0), BackupId(0)),
+            client.restore(ModuleId(0), BackupId(0), ExpectedFile::Any, false),
             Err(ClientError::Unexpected {
                 want: "Restored",
                 got: "Backups"
@@ -801,10 +811,14 @@ mod tests {
     #[test]
     fn start_confirm_timer_reports_unexpected_for_a_wrong_response()
     -> Result<(), Box<dyn std::error::Error>> {
-        let (mut client, handle) = client_with_scripted_reply(Response::Restored {
+        let (mut client, handle) = client_with_scripted_reply(Response::Restored(WriteReceipt {
             target: TargetId(0),
+            prev_digest: None,
             new_digest: Sha256Digest::of(b"x"),
-        })?;
+            created: false,
+            backed_up: false,
+            owner_preserved: true,
+        }))?;
         assert!(matches!(
             client.start_confirm_timer(CommitId(0), 1, None),
             Err(ClientError::Unexpected {

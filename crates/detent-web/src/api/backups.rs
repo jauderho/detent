@@ -9,9 +9,9 @@ use axum::extract::rejection::{JsonRejection, PathRejection};
 use axum::extract::{Path, State};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use detent_ops::{OpOutcome, Operation};
+use detent_ops::{OpOutcome, Operation, report::PendingCommit};
 use detent_platform::fs::atomic::Sha256Digest;
-use detent_platform::privsep::proto::{BackupId, BackupInfo};
+use detent_platform::privsep::proto::{BackupId, BackupInfo, ExpectedFile};
 use serde::{Deserialize, Serialize};
 
 use crate::auth::extract::{Caller, WriteCaller};
@@ -63,6 +63,8 @@ pub struct RestoredView {
     pub target: u16,
     /// Digest now on disk, 64 lowercase hex characters.
     pub new_hash: String,
+    /// The commit-confirm window, when the module asks for one.
+    pub commit: Option<PendingCommit>,
 }
 
 /// The body of `POST /api/v1/modules/{id}/backups/{backup_id}/restore`.
@@ -70,9 +72,10 @@ pub struct RestoredView {
 #[cfg_attr(test, derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct RestoreRequest {
-    /// Digest the caller last read, as 64 lowercase hex characters.
+    /// The backup's `current_hash` from the listing, as 64 lowercase hex
+    /// characters. Null or absent means that the file does not exist.
     #[cfg_attr(test, schema(min_length = 64, max_length = 64))]
-    pub expected_hash: String,
+    pub expected_hash: Option<String>,
 }
 
 /// `GET /api/v1/modules/{id}/backups`.
@@ -124,7 +127,7 @@ fn render_backups(outcome: OpOutcome) -> Result<Json<Vec<BackupInfo>>, ApiError>
     tag = "backups",
     params(
         ("id" = String, Path, description = "Module id"),
-        ("backup_id" = u32, Path, description = "Index into `GET .../backups`"),
+        ("backup_id" = u32, Path, description = "An `id` from `GET .../backups`"),
     ),
     request_body = RestoreRequest,
     responses(
@@ -145,11 +148,15 @@ pub(super) async fn restore(
         return Err(unknown_module(&id));
     }
     let Json(request) = body.map_err(json_rejection)?;
-    let expected_hash = Some(parse_hash(&request.expected_hash)?);
+    let expected = match request.expected_hash {
+        Some(hash) => ExpectedFile::Digest(parse_hash(&hash)?),
+        None => ExpectedFile::Absent,
+    };
     let op = Operation::Restore {
         id,
         backup_id: BackupId(backup_id),
-        expected_hash,
+        expected,
+        commit_confirm: true,
     };
     authorize(&state, caller.caller(), &op)?;
     let outcome = state
@@ -167,9 +174,14 @@ pub(super) async fn restore(
 /// reason [`render_backups`] is pulled out of [`list`].
 fn render_restored(outcome: &OpOutcome) -> Result<Json<RestoredView>, ApiError> {
     match outcome {
-        OpOutcome::Restored { target, new_hash } => Ok(Json(RestoredView {
+        OpOutcome::Restored {
+            target,
+            new_hash,
+            commit,
+        } => Ok(Json(RestoredView {
             target: target.get(),
             new_hash: render_hash(new_hash),
+            commit: commit.clone(),
         })),
         _ => Err(unexpected_outcome()),
     }
@@ -194,6 +206,7 @@ mod tests {
             created_unix_s: 0,
             digest: Sha256Digest::of(b"x"),
             len: 1,
+            current_hash: None,
         }
     }
 
@@ -222,6 +235,7 @@ mod tests {
         let outcome = OpOutcome::Restored {
             target: TargetId(3),
             new_hash: digest,
+            commit: None,
         };
         let result = render_restored(&outcome);
         assert!(result.is_ok(), "expected the matching outcome to render");

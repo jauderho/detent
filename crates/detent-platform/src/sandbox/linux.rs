@@ -2025,6 +2025,7 @@ mod tests {
     /// `Restore` puts a backup back over the target.
     #[test]
     fn enforce_mode_monitor_restores_a_backup() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::privsep::proto::ExpectedFile;
         drive_confined_monitor(
             2,
             |_| true,
@@ -2034,7 +2035,11 @@ mod tests {
                         .list_backups(drive.module)
                         .ok()
                         .and_then(|backups| backups.first().map(|newest| newest.id))
-                        .is_some_and(|newest| client.restore(drive.module, newest).is_ok())
+                        .is_some_and(|newest| {
+                            client
+                                .restore(drive.module, newest, ExpectedFile::Any, false)
+                                .is_ok()
+                        })
                     && std::fs::read(&drive.target).is_ok_and(|now| now == b"v1")
             },
         )

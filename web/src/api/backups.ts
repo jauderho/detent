@@ -1,9 +1,9 @@
 /**
  * The `backups` resource: what a module retained, and putting one back.
  *
- * A backup is addressed by its index into the listing most recently produced
- * for that module, so a restore invalidates the listing it came from as well
- * as the module view whose file it just replaced.
+ * A listed backup carries the current digest of its file. A restore sends that
+ * digest back, so a file that changed since the listing is not replaced. Any
+ * answer to a restore can mean that the listing is old, so it is read again.
  */
 
 import type { UseMutationResult, UseQueryResult } from '@tanstack/react-query'
@@ -43,7 +43,7 @@ export function restoreBackup(
   client: ApiClient,
   moduleId: string,
   backupId: number,
-  expectedHash: string,
+  expectedHash: string | null,
 ): Promise<ApiResult<RestoredView>> {
   return client.post('/api/v1/modules/{id}/backups/{backup_id}/restore', {
     path: { id: moduleId, backup_id: backupId },
@@ -63,14 +63,14 @@ export function useBackups(moduleId: string): UseQueryResult<BackupInfo[], ApiRe
 
 export function useRestoreBackup(
   moduleId: string,
-): UseMutationResult<RestoredView, ApiRequestError, { backupId: number; expectedHash: string }> {
+): UseMutationResult<RestoredView, ApiRequestError, BackupInfo> {
   const client = useApiClient()
   const queryClient = useQueryClient()
   const stepUp = useStepUp()
   return useMutation({
-    mutationFn: ({ backupId, expectedHash }: { backupId: number; expectedHash: string }) =>
-      unwrap(stepUp(() => restoreBackup(client, moduleId, backupId, expectedHash))),
-    onSuccess: () => {
+    mutationFn: (backup: BackupInfo) =>
+      unwrap(stepUp(() => restoreBackup(client, moduleId, backup.id, backup.current_hash ?? null))),
+    onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: backupsQueryKey(moduleId) })
       void queryClient.invalidateQueries({ queryKey: moduleQueryKey(moduleId) })
     },
