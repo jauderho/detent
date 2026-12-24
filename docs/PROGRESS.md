@@ -8,6 +8,14 @@ phase or a self-contained piece of work finishes.
 Entries up to 2026-10-14 are in [`PROGRESS_ARCHIVE.md`](PROGRESS_ARCHIVE.md),
 unchanged. Look there for an older item id or date.
 
+## 2026-12-24 - Rust 1.101 and compatible dependency updates
+
+- The workspace builds, tests and passes clippy with Rust 1.101.0.
+- `Cargo.lock` has the newest compatible versions that are at least 7 days old.
+  Held back: `block-buffer`, `cc`, `libc`, `smallvec` and `tokio`.
+- `rust-version` stays 1.98. The Linux runner image has Rust 1.100.1, so a
+  minimum of 1.101 would stop every Linux job.
+
 ## 2026-12-24 - Six modules follow the newest upstream releases
 
 - Tracked now: glibc 2.44, util-linux 2.42.4, systemd 263 (network, resolver),
