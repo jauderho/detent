@@ -314,8 +314,8 @@ fn last_error_state_is_thread_local() {
     };
     assert!(ptr.is_null());
     assert_eq!(detent_last_error(), DETENT_ERR_UNKNOWN_MODULE);
-    let other_thread = std::thread::spawn(|| detent_last_error()).join();
-    assert_eq!(other_thread.unwrap(), DETENT_OK);
+    let other_thread = std::thread::spawn(|| assert_eq!(detent_last_error(), DETENT_OK));
+    other_thread.join().unwrap();
     assert_eq!(detent_last_error(), DETENT_ERR_UNKNOWN_MODULE);
 }
 
