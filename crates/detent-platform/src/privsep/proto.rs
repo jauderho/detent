@@ -73,7 +73,11 @@ use detent_core::descriptor::{ServiceAction as CoreServiceAction, TargetKind};
 ///
 /// [`BindingInfo::targets`] (PROGRESS 2026-10-15, service of the written file) does the same: the version
 /// is `4`.
-pub const PROTO_VERSION: u16 = 4;
+///
+/// Restore under commit-confirm (PROGRESS 2026-12-24) adds fields to
+/// [`Request::Restore`] and [`BackupInfo`], and [`Response::Restored`] carries a
+/// [`WriteReceipt`]: the version is `5`.
+pub const PROTO_VERSION: u16 = 5;
 /// Largest encoded message accepted in either direction, in bytes.
 ///
 /// The largest legitimate payload is a configuration file, and 1 MiB is far
@@ -352,8 +356,13 @@ pub enum Request {
     Restore {
         /// Which module.
         module: ModuleId,
-        /// Index into that module's backup listing.
+        /// A [`BackupInfo::id`] of that module's listing.
         backup: BackupId,
+        /// What the restore may replace.
+        expected: ExpectedFile,
+        /// As for [`Request::WriteTarget`]: record the write for the next
+        /// commit-confirm window.
+        journal: bool,
     },
     /// Arm the commit-confirm timer over every write made since the previous
     /// commit boundary. Only one commit may be pending at a time.
@@ -631,12 +640,26 @@ pub struct WriteReceipt {
     pub owner_preserved: bool,
 }
 
+/// What the caller of a restore expects at the target.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "fuzzing", derive(arbitrary::Arbitrary))]
+#[serde(rename_all = "snake_case")]
+pub enum ExpectedFile {
+    /// No expectation.
+    Any,
+    /// There is no file.
+    Absent,
+    /// A file with this digest.
+    Digest(Sha256Digest),
+}
+
 /// One retained backup.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "fuzzing", derive(arbitrary::Arbitrary))]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct BackupInfo {
-    /// Index into this listing, for [`Request::Restore`].
+    /// Names this backup in [`Request::Restore`]. It stays the same when
+    /// other backups come and go.
     pub id: BackupId,
     /// Which target the backup came from.
     pub target: TargetId,
@@ -649,6 +672,9 @@ pub struct BackupInfo {
     pub digest: Sha256Digest,
     /// Size in bytes.
     pub len: u64,
+    /// Digest of the target's contents now, `None` when there is no readable
+    /// file. A caller sends it back as what it expects a restore to replace.
+    pub current_hash: Option<Sha256Digest>,
 }
 
 /// Result of a [`Request::RunCheck`].
@@ -766,12 +792,7 @@ pub enum Response {
     /// Answer to [`Request::ListBackups`].
     Backups(Vec<BackupInfo>),
     /// Answer to [`Request::Restore`].
-    Restored {
-        /// Digest now on disk at the restored target.
-        target: TargetId,
-        /// Digest now on disk.
-        new_digest: Sha256Digest,
-    },
+    Restored(WriteReceipt),
     /// Answer to [`Request::StartConfirmTimer`].
     ConfirmTimerStarted {
         /// The armed commit.
@@ -1067,10 +1088,10 @@ impl<'a> arbitrary::Arbitrary<'a> for Sha256Digest {
 mod tests {
     use super::{
         BackupId, BackupInfo, BindingId, BindingInfo, CheckId, CheckInfo, CheckOutcome, CodecError,
-        CommitId, HelloAck, IdKind, MAX_FRAME, MAX_RELEASE_TAG_LEN, ModuleId, ModuleInfo,
-        MountOutcome, MountState, PROTO_VERSION, PathKind, PendingService, ProtoError, Request,
-        Response, ServiceAction, ServiceOutcome, TargetContents, TargetId, TargetInfo, UnitState,
-        UnitStatus, UpdateTagRefusal, WriteReceipt, check_update_tag, decode, encode,
+        CommitId, ExpectedFile, HelloAck, IdKind, MAX_FRAME, MAX_RELEASE_TAG_LEN, ModuleId,
+        ModuleInfo, MountOutcome, MountState, PROTO_VERSION, PathKind, PendingService, ProtoError,
+        Request, Response, ServiceAction, ServiceOutcome, TargetContents, TargetId, TargetInfo,
+        UnitState, UnitStatus, UpdateTagRefusal, WriteReceipt, check_update_tag, decode, encode,
         is_release_tag,
     };
     use crate::fs::atomic::Sha256Digest;
@@ -1118,6 +1139,8 @@ mod tests {
             Request::Restore {
                 module: ModuleId(3),
                 backup: BackupId(9),
+                expected: ExpectedFile::Digest(digest()),
+                journal: true,
             },
             Request::StartConfirmTimer {
                 commit: CommitId(11),
@@ -1257,12 +1280,17 @@ mod tests {
                 created_unix_s: 1_788_000_000,
                 digest: digest(),
                 len: 20,
+                current_hash: Some(digest()),
             }]),
             Response::Backups(Vec::new()),
-            Response::Restored {
+            Response::Restored(WriteReceipt {
                 target: TargetId(0),
+                prev_digest: None,
                 new_digest: digest(),
-            },
+                created: true,
+                backed_up: false,
+                owner_preserved: true,
+            }),
             Response::ConfirmTimerStarted {
                 commit: CommitId(1),
                 timeout_s: 90,

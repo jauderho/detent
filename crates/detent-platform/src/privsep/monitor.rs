@@ -46,13 +46,14 @@ use serde::{Deserialize, Serialize};
 
 use super::allowlist::{Allowlist, CANDIDATE_PREFIX};
 use super::proto::{
-    BackupId, BackupInfo, BindingId, CheckId, CheckOutcome, CommitId, IdKind, ModuleId,
-    MountOutcome, PendingService, ProtoError, Request, Response, ServiceAction, ServiceOutcome,
-    TargetContents, TargetId, UnitStatus, UpdateTagRefusal, WriteReceipt, check_update_tag,
+    BackupId, BackupInfo, BindingId, CheckId, CheckOutcome, CommitId, ExpectedFile, IdKind,
+    ModuleId, MountOutcome, PendingService, ProtoError, Request, Response, ServiceAction,
+    ServiceOutcome, TargetContents, TargetId, UnitStatus, UpdateTagRefusal, WriteReceipt,
+    check_update_tag,
 };
 use super::transport::{Channel, ChannelError};
 use crate::fs::atomic::{
-    AtomicError, BackupEntry, InPlace, InPlaceMarker, Sha256Digest, WriteRequest, list_backups,
+    AtomicError, InPlace, InPlaceMarker, Sha256Digest, WriteOutcome, WriteRequest, list_backups,
     read_with_digest, remove_marker, restore_backup_with, write_atomic,
 };
 use crate::service::{MountUnitState, UpdateStart};
@@ -743,7 +744,12 @@ impl<'a> Monitor<'a> {
             Request::RunCheck { check, bytes } => self.run_check(check, &bytes),
             Request::Service { binding, action } => self.service(binding, action),
             Request::ListBackups { module } => self.list_backups(module),
-            Request::Restore { module, backup } => self.restore(module, backup),
+            Request::Restore {
+                module,
+                backup,
+                expected,
+                journal,
+            } => self.restore(module, backup, expected, journal),
             Request::StartConfirmTimer {
                 commit,
                 timeout_s,
@@ -852,27 +858,10 @@ impl<'a> Monitor<'a> {
             Ok(outcome) => outcome,
             Err(err) => return Response::Error(atomic_to_proto(&err)),
         };
-        if journal && outcome.backup.is_some() {
-            if self.pending.is_none() {
-                self.journal.clear();
-            }
-            if let Some(backup) = outcome.backup.clone() {
-                self.journal.push(RollbackEntry {
-                    target: id.get(),
-                    path: entry.path.clone(),
-                    backup,
-                    new_digest: Some(outcome.new_digest),
-                });
-            }
+        if journal {
+            self.record(id, &entry.path, &outcome);
         }
-        Response::Written(WriteReceipt {
-            target: id,
-            prev_digest: outcome.prev_digest,
-            new_digest: outcome.new_digest,
-            created: outcome.created,
-            backed_up: outcome.backup.is_some(),
-            owner_preserved: outcome.owner_preserved,
-        })
+        Response::Written(receipt(id, &outcome))
     }
 
     /// Re-run module and external validators before installing candidate
@@ -1167,24 +1156,61 @@ impl<'a> Monitor<'a> {
         }
     }
 
-    fn restore(&self, module: ModuleId, backup: BackupId) -> Response {
+    fn restore(
+        &mut self,
+        module: ModuleId,
+        backup: BackupId,
+        expected: ExpectedFile,
+        journal: bool,
+    ) -> Response {
         let listing = match self.collect_backups(module) {
             Ok(entries) => entries,
             Err(response) => return response,
         };
-        let Some((info, source, target_path)) =
-            listing.get(usize::try_from(backup.get()).unwrap_or(usize::MAX))
-        else {
+        let mut named = listing.iter().filter(|(info, _, _)| info.id == backup);
+        // Ids are digests cut short: refuse to choose between two backups.
+        let (Some((info, source, target_path)), None) = (named.next(), named.next()) else {
             return unknown(IdKind::Backup, backup.get());
         };
+        let expected_prev = match expected {
+            ExpectedFile::Digest(digest) => Some(digest),
+            ExpectedFile::Absent if target_path.symlink_metadata().is_ok() => {
+                return Response::Error(ProtoError::Conflict {
+                    // The conflict has no word for "no file".
+                    expected: Sha256Digest::of(b""),
+                    actual: info.current_hash,
+                });
+            }
+            ExpectedFile::Absent | ExpectedFile::Any => None,
+        };
         let marker = self.in_place_marker();
-        match restore_backup_with(source, target_path, None, InPlace::Marker(&marker)) {
-            Ok(outcome) => Response::Restored {
-                target: info.target,
-                new_digest: outcome.new_digest,
-            },
+        let target = info.target;
+        match restore_backup_with(source, target_path, expected_prev, InPlace::Marker(&marker)) {
+            Ok(outcome) => {
+                if journal {
+                    self.record(target, target_path, &outcome);
+                }
+                Response::Restored(receipt(target, &outcome))
+            }
             Err(err) => Response::Error(atomic_to_proto(&err)),
         }
+    }
+
+    /// Journal a write for the next commit-confirm window. A write with no
+    /// backup cannot be rolled back, so it is not recorded.
+    fn record(&mut self, target: TargetId, path: &Path, outcome: &WriteOutcome) {
+        let Some(backup) = outcome.backup.clone() else {
+            return;
+        };
+        if self.pending.is_none() {
+            self.journal.clear();
+        }
+        self.journal.push(RollbackEntry {
+            target: target.get(),
+            path: path.to_path_buf(),
+            backup,
+            new_digest: Some(outcome.new_digest),
+        });
     }
 
     /// The module's backups across all its targets, newest first, paired with
@@ -1200,16 +1226,19 @@ impl<'a> Monitor<'a> {
         if self.allow.module(module).is_none() {
             return Err(unknown(IdKind::Module, u32::from(module.get())));
         }
-        let mut rows: Vec<(TargetId, PathBuf, BackupEntry)> = Vec::new();
+        let mut rows = Vec::new();
         for target in self.allow.targets_of(module) {
-            match list_backups(&target.backup_dir) {
-                Ok(entries) => rows.extend(
-                    entries
-                        .into_iter()
-                        .map(|entry| (target.id, target.path.clone(), entry)),
-                ),
-                Err(err) => return Err(Response::Error(atomic_to_proto(&err))),
+            let entries = list_backups(&target.backup_dir)
+                .map_err(|err| Response::Error(atomic_to_proto(&err)))?;
+            if entries.is_empty() {
+                continue;
             }
+            let current = read_with_digest(&target.path).ok().map(|(_, now)| now);
+            rows.extend(
+                entries
+                    .into_iter()
+                    .map(|entry| (target.id, target.path.clone(), entry, current)),
+            );
         }
         rows.sort_by(|left, right| {
             right
@@ -1220,21 +1249,22 @@ impl<'a> Monitor<'a> {
         });
         Ok(rows
             .into_iter()
-            .enumerate()
-            .map(|(index, (target, target_path, entry))| {
+            .map(|(target, target_path, entry, current_hash)| {
+                let name = entry
+                    .path
+                    .file_name()
+                    .map_or_default(|name| name.to_string_lossy().into_owned());
                 let info = BackupInfo {
-                    id: BackupId(u32::try_from(index).unwrap_or(u32::MAX)),
+                    id: backup_id(target, &name),
                     target,
-                    name: entry
-                        .path
-                        .file_name()
-                        .map_or_default(|name| name.to_string_lossy().into_owned()),
+                    name,
                     created_unix_s: entry
                         .created_utc
                         .duration_since(UNIX_EPOCH)
                         .map_or_default(|since| since.as_secs()),
                     digest: entry.digest,
                     len: entry.original_len,
+                    current_hash,
                 };
                 (info, entry.path, target_path)
             })
@@ -1785,6 +1815,30 @@ fn roll_back(entries: &[RollbackEntry], marker: &Path, undone: &mut Undone) -> V
     left
 }
 
+/// What the worker is told about a write to `target`.
+const fn receipt(target: TargetId, outcome: &WriteOutcome) -> WriteReceipt {
+    WriteReceipt {
+        target,
+        prev_digest: outcome.prev_digest,
+        new_digest: outcome.new_digest,
+        created: outcome.created,
+        backed_up: outcome.backup.is_some(),
+        owner_preserved: outcome.owner_preserved,
+    }
+}
+
+/// The id of the backup `name` of `target`: the start of a digest over both,
+/// so that it does not depend on which other backups exist.
+fn backup_id(target: TargetId, name: &str) -> BackupId {
+    let digest = Sha256Digest::of(format!("{target}/{name}").as_bytes());
+    let mut first = [0; 4];
+    first
+        .iter_mut()
+        .zip(digest.as_bytes())
+        .for_each(|(to, from)| *to = *from);
+    BackupId(u32::from_be_bytes(first))
+}
+
 fn unknown(kind: IdKind, id: u32) -> Response {
     Response::Error(ProtoError::UnknownId { kind, id })
 }
@@ -2168,15 +2222,15 @@ fn finish_send_error(err: ChannelError) -> Result<ExitReason, MonitorError> {
 mod tests {
     use super::{
         CheckRunner, DirOwner, ExitReason, HookError, Hooks, IN_PLACE_MARKER, InPlaceOutcome,
-        MAX_CONFIRM_TIMEOUT_S, MONITOR_LOCK, Monitor, PENDING_COMMIT_MARKER, PendingCommitMarker,
-        ServiceControl, StateLock, finish_send_error,
+        MAX_CONFIRM_TIMEOUT_S, MONITOR_LOCK, Monitor, MonitorError, PENDING_COMMIT_MARKER,
+        PendingCommitMarker, ServiceControl, StateLock, finish_send_error,
     };
     use crate::fs::atomic::{AtomicError, InPlaceMarker, Sha256Digest};
     use crate::privsep::allowlist::{Allowlist, AllowlistError, Config};
     use crate::privsep::proto::{
-        BackupId, BindingId, CheckId, CheckOutcome, CommitId, IdKind, ModuleId, MountOutcome,
-        MountState, PROTO_VERSION, PendingService, ProtoError, Request, Response, ServiceAction,
-        ServiceOutcome, TargetId, UnitState, UnitStatus,
+        BackupId, BindingId, CheckId, CheckOutcome, CommitId, ExpectedFile, IdKind, ModuleId,
+        MountOutcome, MountState, PROTO_VERSION, PendingService, ProtoError, Request, Response,
+        ServiceAction, ServiceOutcome, TargetId, UnitState, UnitStatus,
     };
     use crate::privsep::transport::{Channel, ChannelError};
     use crate::privsep::worker::Client;
@@ -3383,6 +3437,95 @@ mod tests {
     }
     // -- backups and restore ------------------------------------------------
 
+    /// The id of the newest backup of module 0.
+    fn newest_backup(monitor: &mut Monitor<'_>) -> Result<BackupId, Box<dyn std::error::Error>> {
+        let Response::Backups(backups) = monitor.dispatch(Request::ListBackups {
+            module: ModuleId(0),
+        })?
+        else {
+            return Err("ListBackups must answer with a listing".into());
+        };
+        Ok(backups.first().ok_or("one backup")?.id)
+    }
+
+    fn write_bytes(
+        monitor: &mut Monitor<'_>,
+        bytes: &[u8],
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let response = monitor.dispatch(Request::WriteTarget {
+            target: TargetId(0),
+            expected_prev: None,
+            bytes: bytes.to_vec(),
+            journal: false,
+        })?;
+        assert!(matches!(response, Response::Written(_)), "{response:?}");
+        Ok(())
+    }
+
+    fn restore(
+        monitor: &mut Monitor<'_>,
+        backup: BackupId,
+        expected: ExpectedFile,
+    ) -> Result<Response, MonitorError> {
+        monitor.dispatch(Request::Restore {
+            module: ModuleId(0),
+            backup,
+            expected,
+            journal: false,
+        })
+    }
+
+    /// A backup made after the listing does not change which backup an id names.
+    #[test]
+    fn a_backup_id_names_the_same_backup_after_a_new_one() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let fx = fixture()?;
+        let mut monitor = greeted(fx.allow()?, Hooks::default());
+        write_bytes(&mut monitor, b"v2")?;
+        let of_v1 = newest_backup(&mut monitor)?;
+        write_bytes(&mut monitor, b"v3")?;
+        assert_ne!(newest_backup(&mut monitor)?, of_v1);
+        assert!(matches!(
+            restore(&mut monitor, of_v1, ExpectedFile::Any)?,
+            Response::Restored(_)
+        ));
+        assert_eq!(std::fs::read(&fx.target)?, b"v1");
+        Ok(())
+    }
+
+    #[test]
+    fn restore_replaces_only_what_the_caller_expects() -> Result<(), Box<dyn std::error::Error>> {
+        let fx = fixture()?;
+        let mut monitor = greeted(fx.allow()?, Hooks::default());
+        write_bytes(&mut monitor, b"v2")?;
+        let backup = newest_backup(&mut monitor)?;
+        let on_disk = Sha256Digest::of(b"v2");
+
+        for wrong in [
+            ExpectedFile::Absent,
+            ExpectedFile::Digest(Sha256Digest::of(b"other")),
+        ] {
+            assert!(matches!(
+                restore(&mut monitor, backup, wrong)?,
+                Response::Error(ProtoError::Conflict { actual, .. }) if actual == Some(on_disk)
+            ));
+        }
+        assert_eq!(std::fs::read(&fx.target)?, b"v2");
+
+        // A deleted file can be restored, by a caller that knows it is gone.
+        std::fs::remove_file(&fx.target)?;
+        assert!(matches!(
+            restore(&mut monitor, backup, ExpectedFile::Digest(on_disk))?,
+            Response::Error(ProtoError::Conflict { actual: None, .. })
+        ));
+        assert!(matches!(
+            restore(&mut monitor, backup, ExpectedFile::Absent)?,
+            Response::Restored(receipt) if receipt.created && !receipt.backed_up
+        ));
+        assert_eq!(std::fs::read(&fx.target)?, b"v1");
+        Ok(())
+    }
+
     #[test]
     fn list_backups_rejects_an_unknown_module() -> Result<(), Box<dyn std::error::Error>> {
         let fx = fixture()?;
@@ -3404,6 +3547,8 @@ mod tests {
         let response = monitor.dispatch(Request::Restore {
             module: ModuleId(99),
             backup: BackupId(0),
+            expected: ExpectedFile::Any,
+            journal: false,
         })?;
         assert!(matches!(
             response,
@@ -3474,31 +3619,29 @@ mod tests {
             })?,
             Response::Written(_)
         ));
-        let restore = |monitor: &mut Monitor<'_>, file_mode: u32, backup: u32| {
+        let v1 = newest_backup(&mut monitor)?;
+        let restore = |monitor: &mut Monitor<'_>, file_mode: u32| {
             std::fs::set_permissions(&fx.target, std::fs::Permissions::from_mode(file_mode))?;
             std::fs::set_permissions(&fx.root, std::fs::Permissions::from_mode(0o500))?;
             let response = monitor.dispatch(Request::Restore {
                 module: ModuleId(0),
-                backup: BackupId(backup),
+                backup: v1,
+                expected: ExpectedFile::Any,
+                journal: false,
             });
             std::fs::set_permissions(&fx.root, std::fs::Permissions::from_mode(0o700))?;
             std::fs::set_permissions(&fx.target, std::fs::Permissions::from_mode(0o644))?;
             Ok::<_, Box<dyn std::error::Error>>(response?)
         };
-        let refused = restore(&mut monitor, 0o444, 0)?;
+        let refused = restore(&mut monitor, 0o444)?;
         assert!(
             matches!(refused, Response::Error(ProtoError::Io(_))),
             "{refused:?}"
         );
         assert_eq!(std::fs::read(&fx.target)?, b"v2");
         assert!(!fx.state_root.join(super::IN_PLACE_MARKER).exists());
-        // The refused attempt kept a backup of `v2` first: `v1` is now the
-        // second newest.
-        let restored = restore(&mut monitor, 0o644, 1)?;
-        assert!(
-            matches!(restored, Response::Restored { .. }),
-            "{restored:?}"
-        );
+        let restored = restore(&mut monitor, 0o644)?;
+        assert!(matches!(restored, Response::Restored(_)), "{restored:?}");
         assert_eq!(std::fs::read(&fx.target)?, b"v1");
         Ok(())
     }
@@ -4073,12 +4216,15 @@ mod tests {
                 })?,
                 Response::Written(_)
             ));
+            let newest = newest_backup(&mut monitor)?;
             assert!(matches!(
                 monitor.dispatch(Request::Restore {
                     module: ModuleId(0),
-                    backup: BackupId(0),
+                    backup: newest,
+                    expected: ExpectedFile::Any,
+                    journal: false,
                 })?,
-                Response::Restored { .. }
+                Response::Restored(_)
             ));
             assert!(matches!(
                 monitor.dispatch(Request::Service {
@@ -6062,11 +6208,14 @@ mod tests {
         let fx = fixture()?;
         let mut monitor = greeted(fx.allow()?, Hooks::default());
         assert!(matches!(write_v2(&mut monitor)?, Response::Written(_)));
+        let newest = newest_backup(&mut monitor)?;
         std::fs::remove_file(&fx.target)?;
         std::fs::create_dir(&fx.target)?;
         let response = monitor.dispatch(Request::Restore {
             module: ModuleId(0),
-            backup: BackupId(0),
+            backup: newest,
+            expected: ExpectedFile::Any,
+            journal: false,
         })?;
         assert!(matches!(response, Response::Error(ProtoError::Io(_))));
         assert!(fx.target.is_dir());
@@ -6139,6 +6288,8 @@ mod tests {
             Request::Restore {
                 module: ModuleId(0),
                 backup: BackupId(0),
+                expected: ExpectedFile::Any,
+                journal: false,
             },
             Request::StartConfirmTimer {
                 commit: CommitId(1),

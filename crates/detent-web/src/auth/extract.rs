@@ -1093,7 +1093,7 @@ mod tests {
     /// The four operations that need a step-up, and three that do not.
     fn gated_and_not() -> (Vec<detent_ops::Operation>, Vec<detent_ops::Operation>) {
         use detent_ops::Operation;
-        use detent_platform::privsep::proto::{BackupId, CommitId};
+        use detent_platform::privsep::proto::{BackupId, CommitId, ExpectedFile};
         let gated = vec![
             Operation::Apply {
                 id: "hosts".to_owned(),
@@ -1105,7 +1105,8 @@ mod tests {
             Operation::Restore {
                 id: "hosts".to_owned(),
                 backup_id: BackupId(0),
-                expected_hash: None,
+                expected: ExpectedFile::Any,
+                commit_confirm: true,
             },
             Operation::UpdateApply {
                 version: "v1.2.3".to_owned(),

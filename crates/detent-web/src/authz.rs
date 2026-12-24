@@ -212,7 +212,7 @@ mod tests {
     use detent_ops::authz::Authz as _;
     use detent_ops::identity::Identity;
     use detent_ops::op::{OpKind, Operation, ServiceCommand};
-    use detent_platform::privsep::proto::{BackupId, CommitId};
+    use detent_platform::privsep::proto::{BackupId, CommitId, ExpectedFile};
     use serde_json::json;
 
     type R = Result<(), Box<dyn std::error::Error>>;
@@ -254,7 +254,8 @@ mod tests {
             Operation::Restore {
                 id: "hosts".to_owned(),
                 backup_id: BackupId(0),
-                expected_hash: None,
+                expected: ExpectedFile::Any,
+                commit_confirm: true,
             },
             Operation::ServiceStatus {
                 id: "hosts".to_owned(),

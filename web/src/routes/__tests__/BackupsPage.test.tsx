@@ -5,9 +5,7 @@
  * another's, the restore confirm flow through to the mutation, and the write
  * gate disabling the restore control.
  *
- * Every panel now also fetches `GET /api/v1/modules/{id}` for the
- * `current_hash` that `confirmRestore` sends as `expected_hash` (`dc3a279`);
- * responses are matched by URL (`stubFetchByUrl`) because the page fires its
+ * Responses are matched by URL (`stubFetchByUrl`) because the page fires its
  * queries concurrently with `AuthProvider`'s session probe — queue-order
  * matching was brittle across that race.
  */
@@ -18,6 +16,7 @@ import userEvent from '@testing-library/user-event'
 import type { SessionView } from '@/api/auth'
 import type { BackupInfo, RestoredView } from '@/api/backups'
 import type { ModuleDescriptor } from '@/api/modules'
+import { usePendingCommit } from '@/app/PendingCommit'
 import { errorResponse, jsonResponse, renderWithProviders, stubFetchByUrl } from '@/test/providers'
 import { BackupsPage } from '../BackupsPage'
 
@@ -31,6 +30,12 @@ const READ_WRITE_SESSION: SessionView = {
 }
 
 const READ_ONLY_SESSION: SessionView = { ...READ_WRITE_SESSION, scopes: ['read'] }
+
+/** Shows the commit id that the page handed to the pending-commit slot. */
+function ArmedCommit() {
+  const { pending } = usePendingCommit()
+  return pending === null ? null : <p>armed {pending.commit_id}</p>
+}
 
 function buildModule(id: string): ModuleDescriptor {
   return {
@@ -50,27 +55,18 @@ function buildModule(id: string): ModuleDescriptor {
   }
 }
 
+const CURRENT_HASH = 'c'.repeat(64)
+
 function buildBackup(overrides: Partial<BackupInfo> = {}): BackupInfo {
   return {
     created_unix_s: 1_700_000_000,
+    current_hash: CURRENT_HASH,
     digest: 'a'.repeat(64),
     id: 0,
     len: 2048,
     name: 'backup-0.tar',
     target: 0,
     ...overrides,
-  }
-}
-
-const CURRENT_HASH = 'c'.repeat(64)
-
-function buildView(id: string, hash: string | null = CURRENT_HASH): unknown {
-  return {
-    current_hash: hash,
-    descriptor: buildModule(id),
-    diagnostics: [],
-    model: {},
-    schema: {},
   }
 }
 
@@ -108,8 +104,6 @@ describe('BackupsPage — per-module panels', () => {
         '/api/v1/modules/beta/backups',
         () => jsonResponse([buildBackup({ name: 'beta-backup.tar' })]),
       ],
-      ['/api/v1/modules/alpha', () => jsonResponse(buildView('alpha'))],
-      ['/api/v1/modules/beta', () => jsonResponse(buildView('beta'))],
       ['/api/v1/modules', () => jsonResponse(modules)],
     ])
     const { container } = renderWithProviders(<BackupsPage />, { fetch: stub.fetch })
@@ -140,7 +134,6 @@ describe('BackupsPage — per-module panels', () => {
     const stub = stubFetchByUrl([
       ['/api/v1/auth/session', () => jsonResponse(READ_WRITE_SESSION)],
       ['/api/v1/modules/alpha/backups', () => jsonResponse([])],
-      ['/api/v1/modules/alpha', () => jsonResponse(buildView('alpha'))],
       ['/api/v1/modules', () => jsonResponse([buildModule('alpha')])],
     ])
     renderWithProviders(<BackupsPage />, { fetch: stub.fetch })
@@ -160,7 +153,6 @@ describe('BackupsPage — per-module panels', () => {
             buildBackup({ name: 'alpha-1.tar', len: 2048, digest: 'b'.repeat(64), id: 1 }),
           ]),
       ],
-      ['/api/v1/modules/alpha', () => jsonResponse(buildView('alpha'))],
       ['/api/v1/modules', () => jsonResponse([buildModule('alpha')])],
     ])
     renderWithProviders(<BackupsPage />, { fetch: stub.fetch })
@@ -183,7 +175,6 @@ describe('BackupsPage — restoring a backup', () => {
         '/api/v1/modules/alpha/backups',
         () => jsonResponse([buildBackup({ name: 'alpha-1.tar', id: 7 })]),
       ],
-      ['/api/v1/modules/alpha', () => jsonResponse(buildView('alpha', CURRENT_HASH))],
       ['/api/v1/modules', () => jsonResponse([buildModule('alpha')])],
     ])
     renderWithProviders(<BackupsPage />, { fetch: stub.fetch })
@@ -206,11 +197,46 @@ describe('BackupsPage — restoring a backup', () => {
     const postCall = stub.calls.find((call) => call.init.method === 'POST')
     expect(postCall).toBeDefined()
     expect(postCall?.url).toBe('/api/v1/modules/alpha/backups/7/restore')
-    // dc3a279 requires expected_hash — the panel reads current_hash from GetModule
     const body = postCall?.init.body ? JSON.parse(String(postCall.init.body)) : null
     expect(body).toEqual({ expected_hash: CURRENT_HASH })
 
     expect(await screen.findByText('the backup was restored.')).toBeInTheDocument()
+  })
+
+  it('restores a deleted file and shows the window that the restore opened', async () => {
+    const user = userEvent.setup()
+    const commit = {
+      commit_id: 3,
+      deadline: '2026-12-24T12:00:00Z',
+      remaining_s: 60,
+      rollback_targets: 1,
+      timeout_s: 60,
+    }
+    const restored: RestoredView = { commit, new_hash: 'c'.repeat(64), target: 0 }
+    const stub = stubFetchByUrl([
+      ['/api/v1/auth/session', () => jsonResponse(READ_WRITE_SESSION)],
+      ['POST /api/v1/modules/alpha/backups/7/restore', () => jsonResponse(restored)],
+      [
+        '/api/v1/modules/alpha/backups',
+        () => jsonResponse([buildBackup({ id: 7, current_hash: null })]),
+      ],
+      ['/api/v1/modules', () => jsonResponse([buildModule('alpha')])],
+    ])
+    renderWithProviders(
+      <>
+        <BackupsPage />
+        <ArmedCommit />
+      </>,
+      { fetch: stub.fetch },
+    )
+
+    await user.click(await screen.findByRole('button', { name: 'restore' }))
+    const dialog = await screen.findByRole('dialog')
+    await user.click(within(dialog).getByRole('button', { name: 'restore' }))
+
+    expect(await screen.findByText('armed 3')).toBeInTheDocument()
+    const postCall = stub.calls.find((call) => call.init.method === 'POST')
+    expect(JSON.parse(String(postCall?.init.body))).toEqual({ expected_hash: null })
   })
 
   it('disables the restore control and states the reason for a read-only session', async () => {
@@ -220,7 +246,6 @@ describe('BackupsPage — restoring a backup', () => {
         '/api/v1/modules/alpha/backups',
         () => jsonResponse([buildBackup({ name: 'alpha-1.tar', id: 7 })]),
       ],
-      ['/api/v1/modules/alpha', () => jsonResponse(buildView('alpha'))],
       ['/api/v1/modules', () => jsonResponse([buildModule('alpha')])],
     ])
     renderWithProviders(<BackupsPage />, { fetch: stub.fetch })
@@ -243,7 +268,6 @@ describe('BackupsPage — restoring a backup', () => {
         '/api/v1/modules/alpha/backups',
         () => jsonResponse([buildBackup({ name: 'alpha-1.tar', id: 7 })]),
       ],
-      ['/api/v1/modules/alpha', () => jsonResponse(buildView('alpha'))],
       ['/api/v1/modules', () => jsonResponse([buildModule('alpha')])],
     ])
     renderWithProviders(<BackupsPage />, { fetch: stub.fetch })
@@ -266,7 +290,6 @@ describe('BackupsPage — restoring a backup', () => {
         '/api/v1/modules/alpha/backups',
         () => jsonResponse([buildBackup({ name: 'alpha-1.tar', id: 7 })]),
       ],
-      ['/api/v1/modules/alpha', () => jsonResponse(buildView('alpha'))],
       ['/api/v1/modules', () => jsonResponse([buildModule('alpha')])],
     ])
     renderWithProviders(<BackupsPage />, { fetch: stub.fetch })
@@ -293,7 +316,6 @@ describe('BackupsPage — restoring a backup', () => {
         '/api/v1/modules/alpha/backups',
         () => jsonResponse([buildBackup({ name: 'alpha-1.tar', id: 7 })]),
       ],
-      ['/api/v1/modules/alpha', () => jsonResponse(buildView('alpha', CURRENT_HASH))],
       ['/api/v1/modules', () => jsonResponse([buildModule('alpha')])],
     ])
     renderWithProviders(<BackupsPage />, { fetch: stub.fetch })

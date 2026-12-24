@@ -669,6 +669,7 @@ async fn backup_routes_render_the_engine_answer() -> R {
         created_unix_s: 0,
         digest: Sha256Digest::of(b"x"),
         len: 1,
+        current_hash: None,
     };
     let fixture = stub_state(OpOutcome::Backups(vec![backup]))?;
     let (read, _write) = tokens(&fixture.state)?;
@@ -689,6 +690,7 @@ async fn backup_routes_render_the_engine_answer() -> R {
     let fixture = stub_state(OpOutcome::Restored {
         target: TargetId(1),
         new_hash: digest,
+        commit: None,
     })?;
     let (_read, write) = tokens(&fixture.state)?;
     let restored = post(
@@ -701,7 +703,7 @@ async fn backup_routes_render_the_engine_answer() -> R {
     assert_eq!(restored.status(), StatusCode::OK);
     assert_eq!(
         json(restored).await?,
-        serde_json::json!({"target": 1, "new_hash": digest.to_string()})
+        serde_json::json!({"target": 1, "new_hash": digest.to_string(), "commit": null})
     );
     Ok(())
 }

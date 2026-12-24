@@ -36,8 +36,9 @@ use detent_core::module::{DynModule, ParseError};
 use detent_platform::fs::atomic::Sha256Digest;
 use detent_platform::host::Detected;
 use detent_platform::privsep::proto::{
-    BackupId, BindingId, CheckId, CommitId, ModuleId, PathKind, PendingService, ProtoError,
-    ServiceAction as WireServiceAction, TargetId, UpdateTagRefusal, WriteReceipt, check_update_tag,
+    BackupId, BindingId, CheckId, CommitId, ExpectedFile, ModuleId, PathKind, PendingService,
+    ProtoError, ServiceAction as WireServiceAction, TargetId, UpdateTagRefusal, WriteReceipt,
+    check_update_tag,
 };
 use detent_platform::privsep::worker::{Client, ClientError};
 use detent_platform::service::{ServiceError, ServiceStatus};
@@ -338,8 +339,9 @@ impl OpsEngine {
             Operation::Restore {
                 id,
                 backup_id,
-                expected_hash,
-            } => self.restore(&id, backup_id, expected_hash, hashes),
+                expected,
+                commit_confirm,
+            } => self.restore(&id, backup_id, expected, commit_confirm, hashes),
             Operation::ServiceStatus { id } => self.service_status(&id),
             Operation::ServiceAction { id, action } => self.service_action(&id, action),
             Operation::HostProfile => Ok(OpOutcome::Host(Box::new(HostReport::from(&self.host)))),
@@ -670,8 +672,7 @@ impl OpsEngine {
         //    before touching the service, including when the monitor made no
         //    backup so the no-backup refusal below can clear the window.
         let commit = if commit_required {
-            let commit =
-                self.arm_or_undo(confirm, pending_service, descriptor, &wiring, &receipt)?;
+            let commit = self.arm_or_undo(confirm, pending_service, descriptor, &receipt)?;
             hashes.commit_id = Some(commit.commit_id.get());
             self.pending_commit = Some((commit.clone(), Instant::now()));
             Some(commit)
@@ -779,7 +780,6 @@ impl OpsEngine {
         confirm: Option<Duration>,
         service: Option<PendingService>,
         descriptor: &ModuleDescriptor,
-        wiring: &Wiring,
         written: &WriteReceipt,
     ) -> Result<PendingCommit, OpsError> {
         match self.arm_commit(confirm, service) {
@@ -787,7 +787,7 @@ impl OpsEngine {
             Err(arming) => {
                 let restored = self.undo_write(
                     descriptor.id,
-                    wiring.target,
+                    written.target,
                     written.prev_digest,
                     written.backed_up,
                 );
@@ -821,7 +821,9 @@ impl OpsEngine {
             .into_iter()
             .find(|info| info.target == target && info.digest == prev)
             .ok_or(OpsError::NoBackup)?;
-        self.client.restore(module, backup.id).map_err(map_client)?;
+        self.client
+            .restore(module, backup.id, ExpectedFile::Any, false)
+            .map_err(map_client)?;
         Ok(())
     }
 
@@ -858,29 +860,51 @@ impl OpsEngine {
         })
     }
 
+    /// Put a backup back over the target it came from. The contents were live
+    /// before, so they are not validated again: a file edited by hand must stay
+    /// restorable. For a module that can lock the operator out, the
+    /// commit-confirm window is the protection.
     fn restore(
         &mut self,
         id: &str,
         backup_id: BackupId,
-        expected_hash: Option<Sha256Digest>,
+        expected: ExpectedFile,
+        commit_confirm: bool,
         hashes: &mut Hashes,
     ) -> Result<OpOutcome, OpsError> {
         let module = module_id(&self.client, find_module(&self.modules, id)?)?;
         let descriptor = find_module(&self.modules, id)?.descriptor();
-        let wiring = wiring(&self.client, descriptor, &self.host.profile, None)?;
-        let contents = self.client.read_target(wiring.target).map_err(map_client)?;
-        hashes.prev = Some(contents.digest);
-        if let Some(expected) = expected_hash
-            && expected != contents.digest
-        {
-            return Err(OpsError::HashConflict {
-                expected,
-                actual: Some(contents.digest),
-            });
+        let reload_module = self.reload_module(descriptor)?;
+        let commit_required = commit_confirm && descriptor.commit_confirm;
+        if commit_required && let Some(commit) = self.client.pending_commit().map_err(map_client)? {
+            return Err(OpsError::CommitPending(commit));
         }
-        let (target, new_hash) = self.client.restore(module, backup_id).map_err(map_client)?;
-        hashes.new = Some(new_hash);
-        Ok(OpOutcome::Restored { target, new_hash })
+        let receipt = self
+            .client
+            .restore(module, backup_id, expected, commit_required)
+            .map_err(map_client)
+            .inspect_err(|err| {
+                if let OpsError::HashConflict { actual, .. } = err {
+                    hashes.prev = *actual;
+                }
+            })?;
+        hashes.prev = receipt.prev_digest;
+        hashes.new = Some(receipt.new_digest);
+        // A restored file that did not exist has no backup to go back to.
+        let commit = if commit_required && receipt.backed_up {
+            let commit = self.arm_or_undo(None, None, descriptor, &receipt)?;
+            hashes.commit_id = Some(commit.commit_id.get());
+            self.pending_commit = Some((commit.clone(), Instant::now()));
+            Some(commit)
+        } else {
+            None
+        };
+        self.reload_or_discard(reload_module, commit.as_ref())?;
+        Ok(OpOutcome::Restored {
+            target: receipt.target,
+            new_hash: receipt.new_digest,
+            commit,
+        })
     }
 
     fn service_action(&mut self, id: &str, action: ServiceCommand) -> Result<OpOutcome, OpsError> {

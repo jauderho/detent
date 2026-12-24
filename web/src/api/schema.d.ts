@@ -844,9 +844,13 @@ export interface components {
              * @description Modification time, seconds since the Unix epoch.
              */
             created_unix_s: number;
+            current_hash?: components["schemas"]["Sha256Digest"] | null;
             /** @description Digest of the backed-up contents. */
             digest: components["schemas"]["Sha256Digest"];
-            /** @description Index into this listing, for [`Request::Restore`]. */
+            /**
+             * @description Names this backup in [`Request::Restore`]. It stays the same when
+             *     other backups come and go.
+             */
             id: components["schemas"]["BackupId"];
             /**
              * Format: int64
@@ -1324,11 +1328,15 @@ export interface components {
         };
         /** @description The body of `POST /api/v1/modules/{id}/backups/{backup_id}/restore`. */
         RestoreRequest: {
-            /** @description Digest the caller last read, as 64 lowercase hex characters. */
-            expected_hash: string;
+            /**
+             * @description The backup's `current_hash` from the listing, as 64 lowercase hex
+             *     characters. Null or absent means that the file does not exist.
+             */
+            expected_hash?: string | null;
         };
         /** @description Answer to `Restore`. */
         RestoredView: {
+            commit?: components["schemas"]["PendingCommit"] | null;
             /** @description Digest now on disk, 64 lowercase hex characters. */
             new_hash: string;
             /**
@@ -2797,7 +2805,7 @@ export interface operations {
             path: {
                 /** @description Module id */
                 id: string;
-                /** @description Index into `GET .../backups` */
+                /** @description An `id` from `GET .../backups` */
                 backup_id: number;
             };
             cookie?: never;

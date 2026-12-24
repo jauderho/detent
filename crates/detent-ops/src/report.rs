@@ -392,6 +392,8 @@ pub enum OpOutcome {
         target: TargetId,
         /// Digest now on disk.
         new_hash: Sha256Digest,
+        /// The commit-confirm window, when one was opened.
+        commit: Option<PendingCommit>,
     },
     /// Answer to `ServiceStatus`.
     Status(ServiceStatus),
@@ -554,6 +556,7 @@ mod tests {
         let restored = OpOutcome::Restored {
             target: TargetId(0),
             new_hash: Sha256Digest::of(b"x"),
+            commit: None,
         };
         assert!(
             serde_json::to_value(&restored)?

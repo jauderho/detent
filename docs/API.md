@@ -227,9 +227,20 @@ valid id.
 ## Restoring a backup
 
 `POST /api/v1/modules/{id}/backups/{backup_id}/restore` requires a JSON body
-`{"expected_hash":"<64 lowercase hex>"}`. The digest must be the target hash
-the caller last read. A changed target answers `409 Conflict` and is not
-restored, preventing an older request from overwriting a newer apply.
+`{"expected_hash":"<64 lowercase hex>"}`. Each entry of
+`GET /api/v1/modules/{id}/backups` carries `current_hash`, the digest of its
+file now, or `null` when there is no readable file. Send that value back. A file
+that changed since then answers `409 Conflict` and is not restored, preventing
+an older request from overwriting a newer apply. `null` restores a deleted file,
+and answers `409` when the file exists.
+
+`backup_id` is the entry's `id`. It names the same backup after other backups
+come and go. It is not an index.
+
+For a module that uses commit-confirm, a restore opens a window as an `apply`
+does, and the response's `commit` field describes it. A deleted file has no
+earlier contents to go back to, so restoring one opens no window. The restored
+contents are not validated again.
 
 ## The commit-confirm flow
 

@@ -36,8 +36,9 @@ use detent_platform::privsep::monitor::{
 };
 use detent_platform::privsep::proto::PendingService;
 use detent_platform::privsep::proto::{
-    BackupId, BindingId, CheckId, CheckOutcome, CommitId, MAX_FRAME, ModuleId, PROTO_VERSION,
-    PathKind, ProtoError, Request, Response, ServiceAction, ServiceOutcome, TargetId,
+    BackupId, BindingId, CheckId, CheckOutcome, CommitId, ExpectedFile, MAX_FRAME, ModuleId,
+    PROTO_VERSION, PathKind, ProtoError, Request, Response, ServiceAction, ServiceOutcome,
+    TargetId,
 };
 use detent_platform::privsep::transport::Channel;
 use detent_platform::privsep::worker::{Client, ClientError};
@@ -341,10 +342,10 @@ fn list_backups_and_restore_round_trip() -> TestResult {
     };
     assert_eq!(backup.target, target);
 
-    let (restored_target, new_digest) = client.restore(module, backup.id)?;
-    assert_eq!(restored_target, target);
+    let receipt = client.restore(module, backup.id, ExpectedFile::Any, false)?;
+    assert_eq!(receipt.target, target);
     assert_eq!(std::fs::read(&fx.target)?, b"v1");
-    assert_eq!(new_digest, read_with_digest(&fx.target)?.1);
+    assert_eq!(receipt.new_digest, read_with_digest(&fx.target)?.1);
 
     client.shutdown()?;
     join_shutdown(handle);
@@ -762,6 +763,8 @@ fn every_request_gets_exactly_one_response() -> TestResult {
         Request::Restore {
             module,
             backup: BackupId(0),
+            expected: ExpectedFile::Any,
+            journal: false,
         },
         Request::Mount { target },
         Request::ReplaceBinary {
