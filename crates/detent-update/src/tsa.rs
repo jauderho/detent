@@ -628,6 +628,10 @@ mod tests {
         let sha256 = [&[0x06, 0x09][..], OID_SHA256, &[0x05, 0x00]].concat();
         assert_eq!(hash_algorithm(&sha256), Some(Hash::Sha256));
         assert_eq!(hash_algorithm(&[&sha256[..], &[0x05, 0x00]].concat()), None);
+        for (oid, hash) in [(OID_SHA384, Hash::Sha384), (OID_SHA512, Hash::Sha512)] {
+            let identifier = [&[0x06, 0x09][..], oid].concat();
+            assert_eq!(hash_algorithm(&identifier), Some(hash));
+        }
     }
 
     #[test]
@@ -669,6 +673,191 @@ mod tests {
         assert_eq!(generalized_time(b"20260513192333+0100"), None);
         assert_eq!(generalized_time(b"20260513192333,5Z"), None);
         assert_eq!(generalized_time(b"20260231192333Z"), None);
+    }
+
+    /// A DER TLV of up to 255 content bytes.
+    fn tlv(tag: u8, parts: &[&[u8]]) -> R<Vec<u8>> {
+        let content = parts.concat();
+        let len = u8::try_from(content.len())?;
+        let mut der = vec![tag];
+        if len >= 0x80 {
+            der.push(0x81);
+        }
+        der.push(len);
+        der.extend_from_slice(&content);
+        Ok(der)
+    }
+
+    /// `Attribute ::= SEQUENCE { attrType, attrValues SET OF }`, one value.
+    fn attribute(kind: &[u8], value: &[u8]) -> R<Vec<u8>> {
+        tlv(SEQUENCE, &[&tlv(OID, &[kind])?, &tlv(SET, &[value])?])
+    }
+
+    /// A `SigningCertificateV2` that names `certificate` by its SHA-256.
+    fn ess_cert_id_v2(certificate: &[u8]) -> R<Vec<u8>> {
+        let hash = tlv(OCTET_STRING, &[&Sha256::digest(certificate)])?;
+        let cert_ids = tlv(SEQUENCE, &[&tlv(SEQUENCE, &[&hash])?])?;
+        attribute(OID_SIGNING_CERTIFICATE_V2, &tlv(SEQUENCE, &[&cert_ids])?)
+    }
+
+    /// Each rule on the signed attributes refuses on its own. Through
+    /// `verify_timestamp` the signature would refuse these first.
+    #[test]
+    fn every_signed_attribute_rule_is_enforced() -> R {
+        const TST_INFO: &[u8] = b"the TSTInfo";
+        let tsa = staging_tsa()?;
+        let content_type = attribute(OID_CONTENT_TYPE, &tlv(OID, &[OID_TST_INFO])?)?;
+        let digest_of = |data: &[u8]| {
+            attribute(
+                OID_MESSAGE_DIGEST,
+                &tlv(OCTET_STRING, &[&Sha256::digest(data)])?,
+            )
+        };
+        let digest = digest_of(TST_INFO)?;
+        let other_type = attribute(OID_CONTENT_TYPE, &tlv(OID, &[OID_SIGNED_DATA])?)?;
+        let unknown = attribute(OID_SHA256, &tlv(INTEGER, &[&[1]])?)?;
+        let ess_leaf = ess_cert_id_v2(tsa.leaf.as_ref())?;
+        let ess_root = ess_cert_id_v2(tsa.root.as_ref())?;
+        let other_digest = digest_of(b"other")?;
+        let ess_v1 = attribute(OID_SIGNING_CERTIFICATE, &tlv(SEQUENCE, &[])?)?;
+        let cases: [(&str, Vec<&[u8]>, bool); 10] = [
+            ("both required", vec![&content_type, &digest], true),
+            (
+                "an unknown one is allowed",
+                vec![&content_type, &digest, &unknown],
+                true,
+            ),
+            (
+                "ESSCertIDv2 of the leaf",
+                vec![&content_type, &digest, &ess_leaf],
+                true,
+            ),
+            ("no content type", vec![&digest], false),
+            ("no digest", vec![&content_type], false),
+            ("another content type", vec![&other_type, &digest], false),
+            ("another digest", vec![&content_type, &other_digest], false),
+            ("two digests", vec![&content_type, &digest, &digest], false),
+            (
+                "ESSCertIDv2 of another certificate",
+                vec![&content_type, &digest, &ess_root],
+                false,
+            ),
+            ("ESSCertID", vec![&content_type, &digest, &ess_v1], false),
+        ];
+        for (name, attributes, accepted) in cases {
+            assert_eq!(
+                check_signed_attributes(&attributes.concat(), Hash::Sha256, TST_INFO, &tsa)
+                    .is_some(),
+                accepted,
+                "{name}"
+            );
+        }
+        Ok(())
+    }
+
+    /// A leaf with `extensions` (OID arcs, criticality, DER content), and its
+    /// key.
+    fn leaf_with(
+        extensions: Vec<(&[u64], bool, Vec<u8>)>,
+    ) -> R<(rcgen::KeyPair, rcgen::Certificate)> {
+        let mut params = rcgen::CertificateParams::default();
+        params.custom_extensions = extensions
+            .into_iter()
+            .map(|(oid, critical, content)| {
+                let mut extension = rcgen::CustomExtension::from_oid_content(oid, content);
+                extension.set_criticality(critical);
+                extension
+            })
+            .collect();
+        let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P384_SHA384)?;
+        let certificate = params.self_signed(&key)?;
+        Ok((key, certificate))
+    }
+
+    /// The signer identifier is outside the signature, so only its own check
+    /// can refuse a wrong one.
+    #[test]
+    fn the_signer_identifier_must_name_the_leaf() -> R {
+        const TST_INFO: &[u8] = b"the TSTInfo";
+        const KEY_ID: &[u8] = &[7; 20];
+        let (key, certificate) = leaf_with(vec![(
+            &[2, 5, 29, 14],
+            false,
+            tlv(OCTET_STRING, &[KEY_ID])?,
+        )])?;
+        let tsa = TsaChain {
+            leaf: certificate.der().clone(),
+            root: certificate.der().clone(),
+            window: (0, i64::MAX),
+        };
+        let (_, leaf) = X509Certificate::from_der(tsa.leaf.as_ref())?;
+
+        let attributes = [
+            attribute(OID_CONTENT_TYPE, &tlv(OID, &[OID_TST_INFO])?)?,
+            attribute(
+                OID_MESSAGE_DIGEST,
+                &tlv(OCTET_STRING, &[&Sha384::digest(TST_INFO)])?,
+            )?,
+        ]
+        .concat();
+        let signature =
+            rcgen::SigningKey::sign(&key, &tlv(SET, &[&attributes])?).map_err(|e| e.to_string())?;
+        let rest = [
+            tlv(SEQUENCE, &[&tlv(OID, &[OID_SHA384])?])?,
+            tlv(CONTEXT_0, &[&attributes])?,
+            tlv(SEQUENCE, &[&tlv(OID, &[OID_ECDSA_SHA384])?])?,
+            tlv(OCTET_STRING, &[&signature])?,
+        ]
+        .concat();
+        let check_over = |tst_info: &[u8], version: u8, sid: &[u8]| -> R<bool> {
+            let signer_info = [&tlv(INTEGER, &[&[version]])?, sid, &rest].concat();
+            Ok(check_signer_info(&signer_info, tst_info, &leaf, &tsa).is_some())
+        };
+        let check = |version: u8, sid: &[u8]| check_over(TST_INFO, version, sid);
+
+        let issuer = leaf.tbs_certificate.issuer.as_raw();
+        let serial = tlv(INTEGER, &[leaf.tbs_certificate.raw_serial()])?;
+        let other_serial = tlv(INTEGER, &[&[1, 2, 3]])?;
+        let other_issuer = tlv(SEQUENCE, &[])?;
+        assert!(check(1, &tlv(SEQUENCE, &[issuer, &serial])?)?);
+        assert!(!check(1, &tlv(SEQUENCE, &[issuer, &other_serial])?)?);
+        assert!(!check(1, &tlv(SEQUENCE, &[&other_issuer, &serial])?)?);
+        assert!(check(3, &tlv(CONTEXT_0_PRIMITIVE, &[KEY_ID])?)?);
+        assert!(!check(3, &tlv(CONTEXT_0_PRIMITIVE, &[&[8; 20]])?)?);
+        assert!(!check(2, &tlv(SEQUENCE, &[issuer, &serial])?)?);
+        // The signature covers the attributes, and only they cover the TSTInfo.
+        assert!(!check_over(
+            b"another TSTInfo",
+            1,
+            &tlv(SEQUENCE, &[issuer, &serial])?
+        )?);
+        Ok(())
+    }
+
+    /// `timeStamping` must be the only purpose, and critical.
+    #[test]
+    fn a_leaf_with_any_other_purpose_is_refused() -> R {
+        // id-kp is 1.3.6.1.5.5.7.3; the last byte is the purpose.
+        let purpose = |last: u8| tlv(OID, &[&[0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x03, last]]);
+        let time_stamping = purpose(8)?;
+        let usage = |critical: bool, purposes: &[&[u8]]| -> R<bool> {
+            let content = tlv(SEQUENCE, purposes)?;
+            let (_, certificate) = leaf_with(vec![(&[2, 5, 29, 37], critical, content)])?;
+            let (_, leaf) = X509Certificate::from_der(certificate.der())?;
+            Ok(check_leaf_usage(&leaf).is_some())
+        };
+        assert!(usage(true, &[&time_stamping])?);
+        assert!(!usage(false, &[&time_stamping])?, "not critical");
+        let any = tlv(OID, &[&[0x55, 0x1d, 0x25, 0x00]])?;
+        assert!(!usage(true, &[&time_stamping, &any])?, "any purpose");
+        // Server, client, code signing, email, OCSP signing, and one that the
+        // parser does not name.
+        for other in [1, 2, 3, 4, 9, 17] {
+            let other_purpose = purpose(other)?;
+            assert!(!usage(true, &[&time_stamping, &other_purpose])?, "{other}");
+            assert!(!usage(true, &[&other_purpose])?, "{other} alone");
+        }
+        Ok(())
     }
 
     #[test]

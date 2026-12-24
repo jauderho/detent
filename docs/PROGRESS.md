@@ -5,6 +5,17 @@ A running handoff log, so another agent can pick the work up cold.
 file is the rolling state**. Append a dated entry at the top of the log when a
 phase or a self-contained piece of work finishes.
 
+## 2026-12-24 - Tests pin the updater's signature checks
+
+The mutation run of 2026-12-20 missed 125 of 635 mutants in `detent-update`.
+Three checks could be replaced with "always OK" and no test failed.
+- New tests refuse each case on its own: the signed attributes, the ESSCertIDv2,
+  the signer identifier, the key usage of the timestamp leaf, the Fulcio issuer
+  and build-signer extensions, and the body of a `dsse` log entry.
+- `mutants.yml` fails when a whole function in `verify.rs` or `tsa.rs` can be
+  replaced and no test fails. Other missed mutants stay findings.
+- 13 mutants were applied by hand: each one fails a test.
+
 ## 2026-12-24 - Restore names the right backup and can be undone
 
 - A backup id is a digest over the target and the backup's name, not a position
