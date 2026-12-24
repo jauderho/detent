@@ -8,9 +8,9 @@ web console. Think busybox, for config files.
 Built for SBCs and embedded systems: no runtime, no interpreter, no sidecar.
 The web console is compiled into the binary.
 
-> **Status: pre-release.** The `hosts` module is implemented; the other module
-> flags exist but have no backend yet. There are no published release
-> artifacts — build from source. Interfaces may change.
+> **Status: pre-release.** All eight modules read, validate and write real
+> files. There are no published release artifacts — build from source.
+> Interfaces may change.
 
 ## Install
 
@@ -41,14 +41,16 @@ Targets: `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`, and the
 two Apple Silicon/Intel macOS equivalents. Cross-compile with
 [`cargo-zigbuild`](https://github.com/rust-cross/cargo-zigbuild).
 
-Stripped sizes in bytes, release builds, measured 2026-10-13 at commit
-`9f07124`:
+Stripped release sizes for `aarch64-unknown-linux-musl`, in bytes, from
+[`size-baseline.json`](size-baseline.json). CI fails when a build grows more
+than 3% over them:
 
-| Build | `aarch64-unknown-linux-musl` | `x86_64-unknown-linux-musl` |
-|---|---|---|
-| CLI only (`module-hosts,init-systemd`) | 2,089,464 | 2,343,080 |
-| Default — all modules, API, TLS | 5,921,712 | 7,159,776 |
-| Default + `ui` (console embedded) | 7,176,240 | 8,414,944 |
+| Build | Size |
+|---|---|
+| CLI only, all modules | 2,425,336 |
+| `module-resolver`, API, TLS | 5,020,144 |
+| Default — all modules, API, TLS | 5,927,536 |
+| Default + `ui` (console embedded) | 7,285,488 |
 
 Memory, `x86_64-unknown-linux-musl`, default + `ui`, root-confined, under the
 packaged unit, measured 2026-10-14 at commit `7f2c7f5` (`VmRSS` in kB; `serve`

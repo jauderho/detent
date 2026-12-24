@@ -8,7 +8,8 @@ the control-by-control table (threat, implementation, proof) and its
 [Gaps](SECURITY_HARDENING.md#gaps) section lists what is not yet proven. The
 ADRs in [`adr/`](adr/) record why each design was chosen.
 
-State as of 2026-09-25 (branch `claude/determined-noether-wo0uh8`).
+First written 2026-09-25 and updated with later changes. Where this document
+and the code differ, the code is right.
 
 ## 1. What detent does
 

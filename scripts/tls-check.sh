@@ -29,9 +29,8 @@
 #   failed otherwise. Certificate chain trust is not checked (detent's
 #   bootstrap cert is self-signed); only the protocol/ALPN negotiation is.
 #
-# `detent serve` needs root and a `detent` system account, so there is no
-# CI job wired up for this script yet (running it means running the real
-# server in a container). Manual procedure:
+# The CI job `acme-serve` runs this script against a real `detent serve`.
+# Manual procedure:
 #
 #   1. On a Linux host or container, install detent and run it as root:
 #        sudo detent serve --config /etc/detent/detent.toml
