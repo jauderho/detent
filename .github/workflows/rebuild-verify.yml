@@ -52,8 +52,37 @@ env:
   RUST_TOOLCHAIN: stable
 
 jobs:
+  # The latest release is never a draft or pre-release, so never a test tag
+  # such as v0.1.1-test. With no release yet, the output is empty and the
+  # rebuild is skipped. An API error still fails this job.
+  latest-release:
+    name: Latest release
+    runs-on: ubuntu-26.04
+    outputs:
+      tag: ${{ steps.latest.outputs.tag }}
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@dc2769abcc0fcfbadfc1df54081c1608579ef6b2 # v2.22.2
+        with:
+          egress-policy: audit
+
+      - name: Find the latest release
+        id: latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="$(gh release list -R "$GITHUB_REPOSITORY" --limit 100 --json tagName,isLatest \
+            --jq '[.[] | select(.isLatest) | .tagName][0] // ""')"
+          if [[ -z "$tag" ]]; then
+            echo "::notice::no release is published yet; nothing to verify"
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
   rebuild-verify:
     name: Rebuild ${{ matrix.target }} vs published release
+    needs: latest-release
+    if: ${{ needs.latest-release.outputs.tag != '' }}
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -86,16 +115,15 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
-      # The tag is GitHub's latest release (never a draft or pre-release,
-      # so never a test tag such as v0.1.1-test). Reproducible builds — same
-      # env as release.yml's build job: the epoch is the tag commit's time
-      # (not wall clock) and absolute paths are remapped out of the binary.
-      # The tag must be checked out first so git log -1 reads the released
-      # tree, not main.
-      - name: Resolve the latest release and check it out
+      # Reproducible builds — same env as release.yml's build job: the epoch
+      # is the tag commit's time (not wall clock) and absolute paths are
+      # remapped out of the binary. The tag must be checked out first so
+      # git log -1 reads the released tree, not main.
+      - name: Check out the latest release
+        env:
+          TAG: ${{ needs.latest-release.outputs.tag }}
         run: |
           set -euo pipefail
-          TAG=$(gh release view -R "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
           git checkout "$TAG"
           echo "TAG=$TAG" >> "$GITHUB_ENV"
           {
