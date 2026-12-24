@@ -279,6 +279,39 @@ async fn validate_module() -> R {
     Ok(())
 }
 
+/// RUSTSEC-2026-0650: `serde_json` parsed a nested `RawValue` marker with no
+/// depth limit, so a body well under the size limit overflowed the stack and
+/// aborted the process. A regression aborts this test binary.
+#[tokio::test]
+async fn a_nested_raw_value_body_is_refused_without_a_crash() -> R {
+    const LAYERS: usize = 130;
+
+    let mut model = "1".to_owned();
+    for _ in 0..LAYERS {
+        // Unicode escapes keep the growth per layer linear.
+        let text = format!("{}{model}{}", "[".repeat(120), "]".repeat(120))
+            .replace('\\', "\\u005c")
+            .replace('"', "\\u0022");
+        model = format!(r#"{{"$serde_json::private::RawValue":"{text}"}}"#);
+    }
+    let body = format!(r#"{{"model":{model}}}"#);
+    assert!(body.len() < crate::server::MAX_BODY_BYTES);
+
+    let live = Live::new()?;
+    let (read, _write) = tokens(live.state())?;
+    let response = post(
+        live.state(),
+        "/api/v1/modules/hosts/validate",
+        Some(&read),
+        &body,
+    )
+    .await?;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+
+    live.shutdown();
+    Ok(())
+}
+
 // ---------------------------------------------------------------------------
 // POST /api/v1/modules/{id}/plan
 // ---------------------------------------------------------------------------
