@@ -428,19 +428,34 @@ fn confinement_checks(
     _state_root: &Path,
 ) -> Vec<Check> {
     vec![
-        kernel_feature("landlock", "/sys/kernel/security/lsm", "landlock"),
-        kernel_feature("seccomp", "/proc/sys/kernel/seccomp/actions_avail", "errno"),
+        kernel_feature(
+            "landlock",
+            "/sys/kernel/security/lsm",
+            "landlock",
+            "this kernel has no Landlock, so detent serve runs without filesystem confinement",
+        ),
+        kernel_feature(
+            "seccomp",
+            "/proc/sys/kernel/seccomp/actions_avail",
+            "errno",
+            "this kernel cannot refuse a system call, so detent serve does not start",
+        ),
     ]
 }
 
-/// One kernel-advertised feature, read rather than installed.
+/// One kernel-advertised feature, read rather than installed. `missing` says
+/// what its absence means for the operator.
 #[cfg(target_os = "linux")]
-fn kernel_feature(name: &'static str, path: &str, needle: &str) -> Check {
+fn kernel_feature(name: &'static str, path: &str, needle: &str, missing: &str) -> Check {
     match std::fs::read_to_string(path) {
         Ok(contents) if contents.contains(needle) => {
             Check::new(name, Status::Ok, contents.trim().to_owned())
         }
-        Ok(contents) => Check::new(name, Status::Warn, contents.trim().to_owned()),
+        Ok(contents) => Check::new(
+            name,
+            Status::Warn,
+            format!("{missing} ({path}: {})", contents.trim()),
+        ),
         Err(err) => Check::new(name, Status::Warn, format!("{path}: {err}")),
     }
 }
@@ -897,17 +912,21 @@ mod tests {
     }
 
     /// A kernel interface that is readable but does not list the feature is
-    /// a warning quoting what the kernel does list — the operator sees why.
+    /// a warning that says what the absence means and what the kernel lists.
     #[cfg(target_os = "linux")]
     #[test]
     fn a_kernel_feature_the_kernel_does_not_list_is_a_warning() -> R {
         let dir = tempfile::TempDir::new()?;
         let lsm = dir.path().join("lsm");
         std::fs::write(&lsm, "capability,yama\n")?;
-        let check = super::kernel_feature("landlock", &lsm.display().to_string(), "landlock");
+        let path = lsm.display().to_string();
+        let check = super::kernel_feature("landlock", &path, "landlock", "no confinement");
         assert_eq!(check.name, "landlock");
         assert_eq!(check.status, Status::Warn);
-        assert_eq!(check.detail, "capability,yama");
+        assert_eq!(
+            check.detail,
+            format!("no confinement ({path}: capability,yama)")
+        );
         Ok(())
     }
 }
