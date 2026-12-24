@@ -90,6 +90,7 @@ export const API_MESSAGE_IDS = [
   'web-cert-renew-not-acme',
   'web-cert-renew-unavailable',
   'web-denied-scope',
+  'web-engine-busy',
   'web-engine-stopped',
   'web-request-malformed',
   'web-request-too-deep',

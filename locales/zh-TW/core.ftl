@@ -275,6 +275,7 @@ web-tls-store-unreadable = 無法讀取 `{$path}`：{$reason}
 web-tls-store-unwritable = 無法為寫入準備 `{$path}`：{$reason}
 web-tls-store-write-failed = 無法寫入 `{$path}`：{$reason}
 web-tls-acme-pem-rejected = 簽發的憑證或金鑰不是可用的 PEM。
+web-engine-busy = 等待中的操作過多；請稍後重試。
 web-engine-stopped = 操作引擎已不再執行；請在服務恢復後重試。
 web-cert-renew-not-acme = 更新憑證需要在 detent.toml 中設定 `tls.bootstrap = "acme"`。
 web-cert-renew-unavailable = acme 用戶端沒有收到更新要求；請稍後再試。

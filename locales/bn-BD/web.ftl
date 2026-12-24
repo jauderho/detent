@@ -98,6 +98,7 @@ web-auth-user-unknown = ওই নামে কোনো ব্যবহার�
 web-cert-renew-not-acme = নবায়নের জন্য detent.toml-এ `tls.bootstrap = "acme"` লাগে।
 web-cert-renew-unavailable = acme ক্লায়েন্ট নবায়নের অনুরোধ পায়নি; পরে আবার চেষ্টা করুন।
 web-denied-scope = এই ক্রেডেনশিয়ালে ওই কাজের জন্য প্রয়োজনীয় স্কোপ নেই।
+web-engine-busy = অনেক বেশি অপারেশন অপেক্ষায় আছে; একটু পরে আবার চেষ্টা করুন।
 web-engine-stopped = অপারেশন ইঞ্জিন আর চলছে না; সার্ভিস ফিরে এলে আবার চেষ্টা করুন।
 web-update-not-checked = এই হোস্টে এখনও কোনো আপডেট যাচাই চলেনি; root হিসেবে `detent update --check` চালান।
 web-request-malformed = অনুরোধের বডি এই এন্ডপয়েন্ট যে গঠন আশা করে তার নয়।

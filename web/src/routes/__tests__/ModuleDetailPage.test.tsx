@@ -767,6 +767,37 @@ describe('ModuleDetailPage — apply', () => {
     )
   })
 
+  it('shows the pending commit of an apply whose request timed out, and keeps the edit', async () => {
+    const user = userEvent.setup()
+    let applied = false
+    renderDetail({
+      [AUTH_ROUTE]: () => WRITE_SESSION,
+      [MODULE_ROUTE]: () => jsonResponse(VIEW),
+      '/api/v1/commits/pending': () =>
+        jsonResponse(applied ? { commit_id: 7, remaining_s: 60, rollback_targets: 1 } : null),
+      [APPLY_ROUTE]: () => {
+        applied = true
+        return new Response(null, { status: 408 })
+      },
+    })
+    const hostname = await screen.findByLabelText('hostname')
+    await user.type(hostname, '2')
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'apply' })).not.toBeDisabled()
+    })
+
+    await user.click(screen.getByRole('button', { name: 'apply' }))
+    const dialog = await screen.findByRole('dialog', { name: 'apply this change?' })
+    await user.click(within(dialog).getByRole('button', { name: 'apply' }))
+
+    expect(
+      await screen.findByText(
+        'a configuration change is waiting to be confirmed; it rolls back on its own when this window closes.',
+      ),
+    ).toBeInTheDocument()
+    expect(screen.getByLabelText('hostname')).toHaveValue('box2')
+  })
+
   it('shows a banner and feeds diagnostics back when apply is rejected', async () => {
     const user = userEvent.setup()
     renderDetail({

@@ -275,6 +275,7 @@ web-tls-store-unreadable = no se pudo leer `{$path}`: {$reason}
 web-tls-store-unwritable = no se pudo preparar `{$path}` para escritura: {$reason}
 web-tls-store-write-failed = no se pudo escribir `{$path}`: {$reason}
 web-tls-acme-pem-rejected = el certificado o la clave emitidos no eran un PEM utilizable.
+web-engine-busy = hay demasiadas operaciones en espera; vuelve a intentarlo en un momento.
 web-engine-stopped = el motor de operaciones ya no se está ejecutando; vuelve a intentarlo cuando el servicio esté de nuevo.
 web-cert-renew-not-acme = la renovación necesita `tls.bootstrap = "acme"` en detent.toml.
 web-cert-renew-unavailable = el cliente acme no recibió la solicitud de renovación; inténtalo de nuevo más tarde.
