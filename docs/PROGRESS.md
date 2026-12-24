@@ -5,6 +5,19 @@ A running handoff log, so another agent can pick the work up cold.
 file is the rolling state**. Append a dated entry at the top of the log when a
 phase or a self-contained piece of work finishes.
 
+## 2026-12-24 - serde_json stack overflow (RUSTSEC-2026-0650)
+
+A 9.3 KB request to `/api/v1/modules/{id}/validate` with a read token
+overflowed the stack in `serde_json` 1.0.154 and aborted a debug build. The
+model depth check runs only after the parse, so it did not help.
+- `serde_json` is 1.0.157 in the workspace, `fuzz/` and `spikes/xbuild/`
+  lockfiles, and the workspace requirement is 1.0.157.
+- `a_nested_raw_value_body_is_refused_without_a_crash` sends the body through
+  the real router. It aborted on 1.0.154 and gets a 400 on 1.0.157.
+- `url` 2.5.9 clears RUSTSEC-2026-0592, and `serde`, `ecdsa` and
+  `pin-project-lite` move off yanked releases. `cargo deny check` and
+  `cargo audit` exit 0; audit still warns that `chrono` is unmaintained.
+
 ## 2026-11-20 - Second audit: the last three gaps
 
 Closes three of the four open gaps in the entry below. The fourth, the
