@@ -5,6 +5,23 @@ A running handoff log, so another agent can pick the work up cold.
 file is the rolling state**. Append a dated entry at the top of the log when a
 phase or a self-contained piece of work finishes.
 
+## 2026-12-24 - Commit-confirm survives a failure in the middle
+
+- A journaled write that the worker never armed is undone when the monitor
+  exits. Before, a worker that died between the two calls left it on disk.
+- When the pending-commit marker cannot be saved, `StartConfirmTimer` answers an
+  error and the worker undoes the write. Before, the monitor stopped and forgot
+  the write.
+- The marker is written to a temporary file and renamed, so it is never torn.
+- A file that a rollback cannot restore stays in the marker, and the next start
+  tries it again. An edited file, or one whose backup is gone, is not tried.
+- A marker that cannot be parsed moves to `<name>.corrupt` and is reported.
+  Before, every start failed, so systemd restarted the service in a loop.
+- Known limit: when the monitor itself is killed between the write and the
+  arming, no marker exists yet, so the write stays.
+- Known limit: a new commit replaces the record of files that an earlier
+  rollback could not restore.
+
 ## 2026-12-24 - Scheduled CI runs finish and report
 
 Nightly `ci.yml` had failed since 2026-11-22 and nobody was told.

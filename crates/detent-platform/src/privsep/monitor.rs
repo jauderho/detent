@@ -693,23 +693,19 @@ impl<'a> Monitor<'a> {
         }
     }
 
+    /// Undo the pending commit, and every journaled write that no commit covers
+    /// yet: a worker that died between the write and the arming left it.
     fn rollback_pending_on_exit(&mut self) -> Result<(), MonitorError> {
-        let Some(pending) = self.pending.take() else {
-            return Ok(());
+        let unarmed = std::mem::take(&mut self.journal);
+        let (commit, mut entries, service) = match self.pending.take() {
+            Some(pending) => (pending.commit, pending.entries, pending.service),
+            None if unarmed.is_empty() => return Ok(()),
+            None => (CommitId(0), Vec::new(), None),
         };
-        if let Err(err) = self.stop_started_mounts(&pending.entries) {
-            tracing::error!(error = %err, "stopping the started mounts before rollback failed");
-        }
-        let restored = roll_back(&pending.entries, &self.in_place_marker());
-        if let Err(err) = self.replay_reload(&pending.entries) {
-            tracing::error!(error = %err, "unit-file reload after rollback failed");
-        }
-        if let Err(err) = self.replay_service(pending.service) {
-            tracing::error!(error = %err, "service replay after monitor shutdown failed");
-        }
-        self.clear_marker()?;
+        entries.extend(unarmed);
+        let restored = self.undo(commit, &entries, service)?.restored;
         tracing::warn!(
-            commit = pending.commit.get(),
+            commit = commit.get(),
             restored,
             "commit-confirm rolled back because the monitor is stopping"
         );
@@ -1269,7 +1265,15 @@ impl<'a> Monitor<'a> {
             entries: entries.clone(),
             service,
         };
-        self.write_marker(&marker)?;
+        if let Err(err) = self.write_marker(&marker) {
+            // Without the marker a crash would keep the write, so do not arm.
+            // The journal stays: the worker undoes the write, or the exit does.
+            tracing::error!(error = ?err, "the pending-commit marker cannot be saved");
+            self.journal = entries;
+            return Ok(Response::Error(ProtoError::Io(
+                "cannot save the pending-commit marker".to_owned(),
+            )));
+        }
         self.pending = Some(Pending {
             commit,
             deadline,
@@ -1330,17 +1334,9 @@ impl<'a> Monitor<'a> {
         let Some(pending) = self.pending.take_if(|pending| pending.commit == commit) else {
             return Ok(unknown(IdKind::Commit, commit.get()));
         };
-        if let Err(err) = self.stop_started_mounts(&pending.entries) {
-            tracing::error!(error = %err, "stopping the started mounts before rollback failed");
-        }
-        let restored = roll_back(&pending.entries, &self.in_place_marker());
-        if let Err(err) = self.replay_reload(&pending.entries) {
-            tracing::error!(error = %err, "unit-file reload after rollback failed");
-        }
-        if let Err(err) = self.replay_service(pending.service) {
-            tracing::error!(error = %err, "service replay after rollback failed");
-        }
-        self.clear_marker()?;
+        let restored = self
+            .undo(pending.commit, &pending.entries, pending.service)?
+            .restored;
         tracing::warn!(
             commit = commit.get(),
             restored,
@@ -1365,23 +1361,74 @@ impl<'a> Monitor<'a> {
         else {
             return Ok(());
         };
-        if let Err(err) = self.stop_started_mounts(&pending.entries) {
-            tracing::error!(error = %err, "stopping the started mounts before rollback failed");
-        }
-        let restored = roll_back(&pending.entries, &self.in_place_marker());
-        if let Err(err) = self.replay_reload(&pending.entries) {
-            tracing::error!(error = %err, "unit-file reload after rollback failed");
-        }
-        if let Err(err) = self.replay_service(pending.service) {
-            tracing::error!(error = %err, "service replay after rollback failed");
-        }
-        self.clear_marker()?;
+        let restored = self
+            .undo(pending.commit, &pending.entries, pending.service)?
+            .restored;
         tracing::warn!(
             commit = pending.commit.get(),
             restored,
             "commit-confirm expired; rolled back"
         );
         Ok(())
+    }
+
+    /// Undo the writes in `entries`: stop the mounts they started, restore the
+    /// files newest first, reload unit files and replay `service`. Every
+    /// rollback goes through here. A failed step is logged and does not stop
+    /// the others.
+    ///
+    /// The marker goes when nothing is left to restore. Otherwise it keeps the
+    /// files that could not be restored, and the next start tries them again.
+    fn undo(
+        &self,
+        commit: CommitId,
+        entries: &[RollbackEntry],
+        service: Option<PendingService>,
+    ) -> Result<Undone, MonitorError> {
+        let mut undone = Undone::default();
+        if let Err(err) = self.stop_started_mounts(entries) {
+            tracing::error!(error = %err, "stopping the started mounts before rollback failed");
+            undone.failures.push(err.to_string());
+        }
+        let left = roll_back(entries, &self.in_place_marker(), &mut undone);
+        // With nothing restored and files left, the service still has the
+        // configuration it runs with.
+        if undone.restored > 0 || left.is_empty() {
+            if let Err(err) = self.replay_reload(entries) {
+                tracing::error!(error = %err, "unit-file reload after rollback failed");
+                undone.failures.push(err.to_string());
+            }
+            if let Err(err) = self.replay_service(service) {
+                tracing::error!(error = %err, "service replay after rollback failed");
+                undone.failures.push(err.to_string());
+            }
+        }
+        if left.is_empty() {
+            self.clear_marker()?;
+        } else {
+            self.write_marker(&PendingCommitMarker {
+                commit: commit.get(),
+                deadline_unix_ms: unix_millis(),
+                entries: left,
+                service,
+            })?;
+        }
+        Ok(undone)
+    }
+
+    /// Move a marker that cannot be parsed out of the way, so that it does not
+    /// stop every later start. Returns where it went.
+    fn set_aside(marker: &Path) -> Result<PathBuf, MonitorError> {
+        let aside = with_suffix(marker, ".corrupt");
+        rename(marker, &aside).map_err(|source| MonitorError::State {
+            op: "rename",
+            source,
+        })?;
+        tracing::error!(
+            path = %aside.display(),
+            "a recovery marker is corrupt and was set aside; check the managed files by hand"
+        );
+        Ok(aside)
     }
 
     // -- in-place write recovery ----------------------------------------------
@@ -1404,8 +1451,8 @@ impl<'a> Monitor<'a> {
     ///
     /// # Errors
     ///
-    /// [`MonitorError::CorruptMarker`] when the marker is unparseable, and
-    /// [`MonitorError::State`] when it cannot be read or removed.
+    /// [`MonitorError::State`] when the marker cannot be read, removed or, when
+    /// it is unparseable, set aside.
     pub fn recover_in_place(&self) -> Result<Option<InPlaceRecovered>, MonitorError> {
         let marker_path = self.in_place_marker();
         let raw = match std::fs::read(&marker_path) {
@@ -1413,8 +1460,12 @@ impl<'a> Monitor<'a> {
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(source) => return Err(MonitorError::State { op: "read", source }),
         };
-        let marker: InPlaceMarker =
-            serde_json::from_slice(&raw).map_err(|_| MonitorError::CorruptMarker)?;
+        // The marker is on disk before the target is touched, so a torn marker
+        // means an untouched target.
+        let Ok(marker) = serde_json::from_slice::<InPlaceMarker>(&raw) else {
+            Self::set_aside(&marker_path)?;
+            return Ok(None);
+        };
         let remove = || {
             remove_marker(&marker_path).map_err(|err| MonitorError::State {
                 op: "remove_file",
@@ -1492,10 +1543,15 @@ impl<'a> Monitor<'a> {
             source,
         })?;
         let json = serde_json::to_vec(marker).map_err(|_| MonitorError::CorruptMarker)?;
-        write_private(&self.marker_path(), &json).map_err(|source| MonitorError::State {
-            op: "write",
-            source,
-        })
+        // Renamed into place, so a full disk never leaves a torn marker.
+        let path = self.marker_path();
+        let temp = with_suffix(&path, ".tmp");
+        write_private(&temp, &json)
+            .and_then(|()| rename(&temp, &path))
+            .map_err(|source| MonitorError::State {
+                op: "write",
+                source,
+            })
     }
 
     fn clear_marker(&self) -> Result<(), MonitorError> {
@@ -1586,12 +1642,13 @@ impl<'a> Monitor<'a> {
     /// Called once at startup, before the handshake. A marker on disk means
     /// the previous monitor armed a rollback and never got to confirm it, so
     /// the safe action is unconditional restoration — exactly what would have
-    /// happened had the process survived to its deadline (PLAN §2.5).
+    /// happened had the process survived to its deadline (PLAN §2.5). A marker
+    /// that cannot be parsed is set aside and reported as a failure.
     ///
     /// # Errors
     ///
-    /// [`MonitorError::CorruptMarker`] when the marker is unparseable, and
-    /// [`MonitorError::State`] when it cannot be read or removed.
+    /// [`MonitorError::State`] when the marker cannot be read, removed or set
+    /// aside.
     pub fn recover_pending(&self) -> Result<Option<Recovered>, MonitorError> {
         // First a torn in-place write, so a commit rollback below reads the
         // target as it was meant to be.
@@ -1604,42 +1661,19 @@ impl<'a> Monitor<'a> {
                 return Err(MonitorError::State { op: "read", source });
             }
         };
-        let marker: PendingCommitMarker =
-            serde_json::from_slice(&raw).map_err(|_| MonitorError::CorruptMarker)?;
-        let mut failures = Vec::new();
-        if let Err(err) = self.stop_started_mounts(&marker.entries) {
-            failures.push(err.to_string());
-        }
-        let in_place = self.in_place_marker();
-        let mut restored = 0_usize;
-        for entry in marker.entries.iter().rev() {
-            match restore_backup_with(
-                &entry.backup,
-                &entry.path,
-                entry.new_digest,
-                InPlace::Marker(&in_place),
-            ) {
-                Ok(_) => restored = restored.saturating_add(1),
-                Err(err) => failures.push(err.to_string()),
-            }
-        }
-        if let Err(err) = self.replay_reload(&marker.entries) {
-            failures.push(err.to_string());
-        }
-        if let Err(err) = self.replay_service(marker.service) {
-            failures.push(err.to_string());
-        }
-        unlink(&path).map_err(|source| MonitorError::State {
-            op: "remove_file",
-            source,
-        })?;
-        for failure in &failures {
-            tracing::warn!(
-                commit = marker.commit,
-                failure = %failure,
-                "a step of the commit recovery failed"
-            );
-        }
+        let Ok(marker) = serde_json::from_slice::<PendingCommitMarker>(&raw) else {
+            let aside = Self::set_aside(&path)?;
+            return Ok(Some(Recovered {
+                commit: CommitId(0),
+                restored: 0,
+                failures: vec![format!(
+                    "the pending-commit marker is corrupt and was moved to {}",
+                    aside.display()
+                )],
+            }));
+        };
+        let Undone { restored, failures } =
+            self.undo(CommitId(marker.commit), &marker.entries, marker.service)?;
         tracing::warn!(
             commit = marker.commit,
             restored,
@@ -1699,29 +1733,56 @@ fn unavailable_when_denied(
     }
 }
 
+/// What [`Monitor::undo`] did.
+#[derive(Debug, Default)]
+struct Undone {
+    /// How many files were restored.
+    restored: usize,
+    /// One message per step that failed.
+    failures: Vec<String>,
+}
+
 /// Restore the recorded backups, newest write first. Failures are logged and
-/// counted; one unreadable backup must not abandon the rest. A target that no
-/// longer holds the contents detent wrote was edited during the confirm
-/// window: it is skipped, logged, and not counted as restored.
-fn roll_back(entries: &[RollbackEntry], marker: &Path) -> usize {
-    let mut restored = 0_usize;
+/// recorded in `undone`; one unreadable backup must not abandon the rest. A
+/// target that no longer holds the contents detent wrote was edited during the
+/// confirm window: it is skipped, logged, and not counted as restored.
+///
+/// Returns the entries that a later start can still restore, oldest first.
+fn roll_back(entries: &[RollbackEntry], marker: &Path, undone: &mut Undone) -> Vec<RollbackEntry> {
+    let mut left: Vec<RollbackEntry> = Vec::new();
     for entry in entries.iter().rev() {
-        match restore_backup_with(
+        // An older write to a file whose newer write is still in place.
+        if left.iter().any(|newer| newer.path == entry.path) {
+            left.push(entry.clone());
+            continue;
+        }
+        let result = restore_backup_with(
             &entry.backup,
             &entry.path,
             entry.new_digest,
             InPlace::Marker(marker),
-        ) {
-            Ok(_) => restored = restored.saturating_add(1),
-            Err(err @ AtomicError::Conflict { .. }) => tracing::warn!(
+        );
+        let Err(err) = result else {
+            undone.restored = undone.restored.saturating_add(1);
+            continue;
+        };
+        undone.failures.push(err.to_string());
+        if matches!(err, AtomicError::Conflict { .. }) {
+            tracing::warn!(
                 error = %err,
                 path = %entry.path.display(),
                 "rollback skipped a target edited during the confirm window"
-            ),
-            Err(err) => tracing::error!(error = %err, "rollback of one target failed"),
+            );
+            continue;
+        }
+        tracing::error!(error = %err, "rollback of one target failed");
+        // Try again only what can succeed and cannot undo a later edit.
+        if entry.new_digest.is_some() && entry.backup.exists() {
+            left.push(entry.clone());
         }
     }
-    restored
+    left.reverse();
+    left
 }
 
 fn unknown(kind: IdKind, id: u32) -> Response {
@@ -1886,6 +1947,19 @@ fn write_all_and_sync(mut file: &std::fs::File, bytes: &[u8]) -> std::io::Result
     file.write_all(bytes)?;
     file.flush()?;
     file.sync_all()
+}
+
+/// `path` with `suffix` added to its file name.
+fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(suffix);
+    PathBuf::from(name)
+}
+
+/// Rename through `renameat`, as [`unlink`] does: the monitor's seccomp table
+/// does not allow the legacy `rename`.
+fn rename(from: &Path, to: &Path) -> std::io::Result<()> {
+    rustix::fs::renameat(rustix::fs::CWD, from, rustix::fs::CWD, to).map_err(std::io::Error::from)
 }
 
 /// Write `bytes` to `path` with mode `0600`, replacing any previous content.
@@ -2093,8 +2167,8 @@ fn finish_send_error(err: ChannelError) -> Result<ExitReason, MonitorError> {
 #[cfg(test)]
 mod tests {
     use super::{
-        CheckRunner, DirOwner, ExitReason, HookError, Hooks, InPlaceOutcome, MAX_CONFIRM_TIMEOUT_S,
-        MONITOR_LOCK, Monitor, MonitorError, PENDING_COMMIT_MARKER, PendingCommitMarker,
+        CheckRunner, DirOwner, ExitReason, HookError, Hooks, IN_PLACE_MARKER, InPlaceOutcome,
+        MAX_CONFIRM_TIMEOUT_S, MONITOR_LOCK, Monitor, PENDING_COMMIT_MARKER, PendingCommitMarker,
         ServiceControl, StateLock, finish_send_error,
     };
     use crate::fs::atomic::{AtomicError, InPlaceMarker, Sha256Digest};
@@ -3694,8 +3768,9 @@ mod tests {
             commit: CommitId(1),
             timeout_s: 1,
             service: None,
-        });
-        assert!(response.is_err());
+        })?;
+        assert!(matches!(response, Response::Error(ProtoError::Io(_))));
+        assert!(!monitor.has_pending_commit());
         Ok(())
     }
 
@@ -3732,7 +3807,10 @@ mod tests {
             std::fs::set_permissions(&fx.state_root, std::fs::Permissions::from_mode(0o700))
                 .is_ok()
         );
-        assert!(response.is_err());
+        assert!(matches!(response?, Response::Error(ProtoError::Io(_))));
+        // The write is still known, so the exit undoes it.
+        monitor.rollback_pending_on_exit()?;
+        assert_eq!(std::fs::read(&fx.target)?, b"v1");
         Ok(())
     }
 
@@ -3749,13 +3827,103 @@ mod tests {
     }
 
     #[test]
-    fn recover_pending_reports_a_corrupt_marker() -> Result<(), Box<dyn std::error::Error>> {
+    fn recover_pending_sets_a_corrupt_marker_aside() -> Result<(), Box<dyn std::error::Error>> {
         let fx = fixture()?;
         assert!(std::fs::create_dir_all(&fx.state_root).is_ok());
         let marker_path = fx.state_root.join(PENDING_COMMIT_MARKER);
         assert!(std::fs::write(&marker_path, b"not json").is_ok());
         let monitor = Monitor::new(fx.allow()?, Hooks::default());
-        assert!(monitor.recover_pending().is_err());
+        let recovered = monitor.recover_pending()?.ok_or("expected a report")?;
+        assert_eq!(recovered.restored, 0);
+        assert_eq!(recovered.failures.len(), 1);
+        let aside = fx
+            .state_root
+            .join(format!("{PENDING_COMMIT_MARKER}.corrupt"));
+        assert_eq!(std::fs::read(aside)?, b"not json");
+        // The next start is not affected.
+        assert_eq!(monitor.recover_pending()?, None);
+        Ok(())
+    }
+
+    /// Backups that cannot be read keep their entry in the marker, and the next
+    /// start restores them.
+    #[test]
+    fn a_failed_rollback_is_tried_again_at_the_next_start() -> Result<(), Box<dyn std::error::Error>>
+    {
+        if rustix::process::geteuid().is_root() {
+            return Ok(());
+        }
+        let fx = fixture()?;
+        let mut monitor = greeted(fx.allow()?, Hooks::default());
+        for bytes in [b"v2".to_vec(), b"v3".to_vec()] {
+            assert!(matches!(
+                monitor.dispatch(Request::WriteTarget {
+                    target: TargetId(0),
+                    expected_prev: None,
+                    bytes,
+                    journal: true,
+                })?,
+                Response::Written(_)
+            ));
+            if !monitor.has_pending_commit() {
+                assert!(matches!(
+                    monitor.dispatch(Request::StartConfirmTimer {
+                        commit: CommitId(1),
+                        timeout_s: MAX_CONFIRM_TIMEOUT_S,
+                        service: None,
+                    })?,
+                    Response::ConfirmTimerStarted { .. }
+                ));
+            }
+        }
+        // `v2` is the armed write and `v3` the one after it.
+        let backups: Vec<PathBuf> = monitor
+            .pending
+            .iter()
+            .flat_map(|pending| &pending.entries)
+            .chain(&monitor.journal)
+            .map(|entry| entry.backup.clone())
+            .collect();
+        assert_eq!(backups.len(), 2);
+        let chmod = |mode| {
+            backups.iter().try_for_each(|backup| {
+                std::fs::set_permissions(backup, std::fs::Permissions::from_mode(mode))
+            })
+        };
+        chmod(0o000)?;
+        let stopped = monitor.rollback_pending_on_exit();
+        chmod(0o600)?;
+        stopped?;
+        assert_eq!(std::fs::read(&fx.target)?, b"v3");
+        assert!(fx.state_root.join(PENDING_COMMIT_MARKER).is_file());
+
+        let next = Monitor::new(fx.allow()?, Hooks::default());
+        let recovered = next.recover_pending()?.ok_or("expected a recovery")?;
+        assert_eq!(recovered.commit, CommitId(1));
+        assert_eq!(recovered.restored, 2);
+        assert_eq!(recovered.failures, Vec::<String>::new());
+        assert_eq!(std::fs::read(&fx.target)?, b"v1");
+        assert_eq!(next.recover_pending()?, None);
+        Ok(())
+    }
+
+    #[test]
+    fn a_write_the_worker_never_armed_is_undone_at_exit() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let fx = fixture()?;
+        let mut monitor = greeted(fx.allow()?, Hooks::default());
+        assert!(matches!(
+            monitor.dispatch(Request::WriteTarget {
+                target: TargetId(0),
+                expected_prev: None,
+                bytes: b"v2".to_vec(),
+                journal: true,
+            })?,
+            Response::Written(_)
+        ));
+        monitor.rollback_pending_on_exit()?;
+        assert_eq!(std::fs::read(&fx.target)?, b"v1");
+        assert!(!fx.state_root.join(PENDING_COMMIT_MARKER).exists());
         Ok(())
     }
 
@@ -4765,7 +4933,7 @@ mod tests {
     };
 
     #[test]
-    fn start_confirm_timer_reports_a_state_error_when_the_marker_cannot_be_written()
+    fn start_confirm_timer_refuses_when_the_marker_cannot_be_written()
     -> Result<(), Box<dyn std::error::Error>> {
         let fx = fixture()?;
         // A directory where the marker file goes: opening it for writing
@@ -4776,11 +4944,8 @@ mod tests {
             commit: CommitId(1),
             timeout_s: 60,
             service: None,
-        });
-        assert!(matches!(
-            response,
-            Err(super::MonitorError::State { op: "write", .. })
-        ));
+        })?;
+        assert!(matches!(response, Response::Error(ProtoError::Io(_))));
         assert!(!monitor.has_pending_commit());
         Ok(())
     }
@@ -5179,15 +5344,17 @@ mod tests {
     }
 
     #[test]
-    fn a_corrupt_in_place_marker_stops_recovery() -> Result<(), Box<dyn std::error::Error>> {
+    fn a_corrupt_in_place_marker_is_set_aside() -> Result<(), Box<dyn std::error::Error>> {
         let (_fx, allow, marker) = in_place_fixture(None, false)?;
         std::fs::write(&marker, b"not json")?;
         let monitor = Monitor::new(allow, Hooks::default());
-        assert!(matches!(
-            monitor.recover_in_place(),
-            Err(MonitorError::CorruptMarker)
-        ));
-        assert!(marker.exists());
+        assert_eq!(monitor.recover_in_place()?, None);
+        assert!(!marker.exists());
+        assert!(
+            marker
+                .with_file_name(format!("{IN_PLACE_MARKER}.corrupt"))
+                .exists()
+        );
         Ok(())
     }
 
@@ -5679,7 +5846,7 @@ mod tests {
         assert!(
             events
                 .iter()
-                .any(|event| field(event, "failure") == Some("boom")),
+                .any(|event| field(event, "error") == Some("boom")),
             "{events:?}"
         );
         Ok(())

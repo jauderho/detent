@@ -4861,10 +4861,10 @@ mod tests {
         Ok(())
     }
 
-    /// A marker the monitor cannot parse stops the session from starting:
-    /// the command exits 1 without running, and the marker stays for a human.
+    /// A marker the monitor cannot parse is reported and set aside for a
+    /// human, and the command still runs.
     #[test]
-    fn a_corrupt_commit_marker_stops_a_one_shot_command_from_starting() -> R {
+    fn a_corrupt_commit_marker_is_reported_and_set_aside() -> R {
         let dir = tempfile::TempDir::new()?;
         let state_root = dir.path().join("state");
         std::fs::create_dir_all(&state_root)?;
@@ -4880,13 +4880,14 @@ mod tests {
             "--state-root",
             &state,
         ])?;
-        assert_eq!(exit, Exit::Failed);
-        assert!(out.is_empty(), "{out}");
+        assert_eq!(exit, Exit::Ok);
+        assert_ne!(out, "");
         assert!(
-            notes.contains("the privileged helper could not be started"),
+            notes.contains("restored 0 targets with 1 failures."),
             "{notes}"
         );
-        assert_eq!(std::fs::read(&marker)?, b"{");
+        assert!(!marker.exists());
+        assert_eq!(std::fs::read(marker.with_extension("json.corrupt"))?, b"{");
         Ok(())
     }
 
