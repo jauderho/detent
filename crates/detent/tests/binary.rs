@@ -565,11 +565,11 @@ fn mcp_startup_recovers_a_pending_commit_and_says_so() -> TestResult {
     Ok(())
 }
 
-/// A marker the monitor cannot parse stops the session from starting at
-/// all: `mcp` exits 1 before serving, and the marker is left for a human.
+/// A marker the monitor cannot parse is reported and set aside for a human,
+/// and `mcp` still serves.
 #[cfg(feature = "mcp")]
 #[test]
-fn mcp_refuses_to_start_over_a_corrupt_commit_marker() -> TestResult {
+fn mcp_reports_a_corrupt_commit_marker_and_sets_it_aside() -> TestResult {
     let tmp = tempfile::tempdir()?;
     let root = tmp.path().join("state-root");
     let state = root.to_string_lossy().to_string();
@@ -577,14 +577,17 @@ fn mcp_refuses_to_start_over_a_corrupt_commit_marker() -> TestResult {
     std::fs::write(root.join("pending-commit.json"), b"{")?;
 
     let output = run_mcp(&state, Some(&token), &["--dryrun", "mcp"])?;
-    assert_eq!(code(&output), Some(1));
-    assert_eq!(output.stdout, [] as [u8; 0]);
-    let notes = String::from_utf8(output.stderr)?;
+    let notes = String::from_utf8(output.stderr.clone())?;
+    assert_eq!(code(&output), Some(0), "{notes}");
     assert!(
-        notes.contains("the privileged helper could not be started"),
+        notes.contains("restored 0 targets with 1 failures."),
         "{notes}"
     );
-    assert_eq!(std::fs::read(root.join("pending-commit.json"))?, b"{");
+    assert!(!root.join("pending-commit.json").exists());
+    assert_eq!(
+        std::fs::read(root.join("pending-commit.json.corrupt"))?,
+        b"{"
+    );
     Ok(())
 }
 
