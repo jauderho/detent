@@ -432,7 +432,7 @@ check_rolled_back() {
     fi
   done < <(test_entries)
   findmnt -rn -o TARGET | sort >"${WORKDIR}/mounted.after"
-  if comm -23 "${WORKDIR}/mounted.before" "${WORKDIR}/mounted.after" | grep -q .; then
+  if [[ -n "$(comm -23 "${WORKDIR}/mounted.before" "${WORKDIR}/mounted.after")" ]]; then
     fail "mounts present before the run are gone: $(comm -23 "${WORKDIR}/mounted.before" \
       "${WORKDIR}/mounted.after" | tr '\n' ' ')"
   else

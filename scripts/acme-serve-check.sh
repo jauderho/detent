@@ -622,7 +622,7 @@ if [[ "${FORCED_RENEW}" == true ]]; then
   got_record=""
   while ((SECONDS < deadline)); do
     if [[ "$(auth_log_lines)" -gt "${before_lines}" ]] &&
-      tail -n "+$((before_lines + 1))" "${AUTH_LOG}" | grep -q '"event":"cert_renew_requested"'; then
+      grep -q '"event":"cert_renew_requested"' < <(tail -n "+$((before_lines + 1))" "${AUTH_LOG}"); then
       got_record=1
       break
     fi
@@ -711,8 +711,17 @@ tree_matches() {
   done
 }
 
-list_clones >"${CLONES}"
-mapfile -t mains < <(main_pid)
+# serve still runs, and a new thread has a trace file before the clone call that
+# made it is logged. Read again until every file but one has its clone.
+deadline=$((SECONDS + 10))
+while :; do
+  list_clones >"${CLONES}"
+  mapfile -t mains < <(main_pid)
+  if [[ "${#mains[@]}" -eq 1 ]] || ((SECONDS >= deadline)); then
+    break
+  fi
+  sleep 1
+done
 [[ "${#mains[@]}" -eq 1 ]] || die "expected one traced root process, found: ${mains[*]:-none}"
 MAIN="${mains[0]}"
 mapfile -t children < <(awk -v p="${MAIN}" '$1 == p && $3 == "process" { print $2 }' "${CLONES}")

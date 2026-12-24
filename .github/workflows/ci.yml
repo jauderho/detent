@@ -166,11 +166,13 @@ jobs:
       - name: cargo tree -i ring (rustls builds must not pull in ring)
         run: |
           set -euo pipefail
-          if ! cargo tree -e normal -p detent -i rustls 2>/dev/null | grep -q '^rustls '; then
+          # No pipe into `grep -q`: it stops early, and `pipefail` then turns a
+          # match into a failure, which would hide ring.
+          if ! grep -q '^rustls ' <<<"$(cargo tree -e normal -p detent -i rustls 2>/dev/null)"; then
             echo "rustls is not in this build's graph; nothing to assert"
             exit 0
           fi
-          if cargo tree -e normal -p detent -i ring 2>/dev/null | grep -q '^ring '; then
+          if grep -q '^ring ' <<<"$(cargo tree -e normal -p detent -i ring 2>/dev/null)"; then
             echo "::error::ring is in the dependency graph; an aws-lc-rs build must not link a second crypto stack"
             cargo tree -e normal -p detent -i ring
             exit 1
@@ -443,7 +445,7 @@ jobs:
           # rather than letting the test time out on "DNS problem: NXDOMAIN".
           curl -fsS -X POST -d '{"host":"_acme-challenge.preflight.le.wtf.","value":"preflight"}' http://127.0.0.1:8055/set-txt
           for i in 1 2 3 4 5 6; do
-            if dig @127.0.0.1 -p 8053 +short _acme-challenge.preflight.le.wtf TXT | grep -q preflight; then break; fi
+            if grep -q preflight <<<"$(dig @127.0.0.1 -p 8053 +short _acme-challenge.preflight.le.wtf TXT)"; then break; fi
             sleep 0.5
           done
           dig @127.0.0.1 -p 8053 +short _acme-challenge.preflight.le.wtf TXT || true
@@ -539,7 +541,7 @@ jobs:
             -config /test/config/pebble-config.json -dnsserver bind9:53
           docker cp pebble-serve:/test/certs/pebble.minica.pem "$RUNNER_TEMP/pebble/pebble.minica.pem"
           for _ in $(seq 1 30); do
-            if dig @127.0.0.1 -p 5300 +short serve.detent.test A | grep -q 127.0.0.1 \
+            if grep -q 127.0.0.1 <<<"$(dig @127.0.0.1 -p 5300 +short serve.detent.test A)" \
               && curl -fsS -k https://127.0.0.1:14000/dir >/dev/null 2>&1; then
               break
             fi
@@ -862,8 +864,11 @@ jobs:
           fi
           shfmt -d -i 2 -ci "${files[@]}"
 
-      - name: upstream-watch tag selection
+      - name: upstream-watch self-test
         run: scripts/upstream-watch.sh selftest
+
+      - name: scheduled-runs self-test
+        run: scripts/scheduled-runs.sh selftest
 
   size:
     name: Size check
