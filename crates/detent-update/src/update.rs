@@ -954,10 +954,17 @@ mod tests {
             "a second holder must be refused"
         );
         drop(held);
-        assert!(
-            lock(&path).expect("open lock").is_some(),
-            "a closed lock is free again"
-        );
+        // A child that a parallel test forks keeps a copy of the lock until
+        // it execs, so the release can come a moment late. Wait for it, but
+        // not for ever.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while lock(&path).expect("open lock").is_none() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "a closed lock is free again"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
         let blocked = dir.path().join("file");
         std::fs::write(&blocked, b"x").expect("write file");
         assert!(
