@@ -14,8 +14,9 @@ model depth check runs only after the parse, so it did not help.
   lockfiles, and the workspace requirement is 1.0.157.
 - `a_nested_raw_value_body_is_refused_without_a_crash` sends the body through
   the real router. It aborted on 1.0.154 and gets a 400 on 1.0.157.
-- Still open: `cargo audit` and `cargo deny check` fail on `url` 2.5.8
-  (RUSTSEC-2026-0592) and on yanked `ecdsa`, `pin-project-lite` and `serde`.
+- `url` 2.5.9 clears RUSTSEC-2026-0592, and `serde`, `ecdsa` and
+  `pin-project-lite` move off yanked releases. `cargo deny check` and
+  `cargo audit` exit 0; audit still warns that `chrono` is unmaintained.
 
 ## 2026-11-20 - Second audit: the last three gaps
 
