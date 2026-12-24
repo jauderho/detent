@@ -6,7 +6,7 @@
 
 project = "systemd"
 repo_url = "https://github.com/systemd/systemd.git"
-tracked_version = "257.6"
+tracked_version = "263"
 # Release tags only (the whole tag must match; prereleases do not). Keys are
 # documented in scripts/upstream-watch.sh.
 tag_regex = '^v[0-9]+(\.[0-9]+)?$'
@@ -20,8 +20,10 @@ docs = [
 [fixtures]
 # fixtures/resolver/<dir>/ — real samples this version's parser is held to.
 # `resolved-257` covers `/etc/systemd/resolved.conf` (systemd 257.x);
+# `resolved-263` adds the keys that are new since then, which this module does
+# not model and must keep;
 # `unbound-1.24` covers `/etc/unbound/unbound.conf` (NLnetLabs 1.24.x, which
 # unbound publishes no release atom feed for, so upstream-watch compares git
 # tags when the feed cannot be reached); `edge` holds the hand-made
 # adversarial cases (CRLF, no trailing newline, tabs, unknown directives).
-dirs = ["glibc-2.42", "resolved-257", "unbound-1.24", "edge"]
+dirs = ["glibc-2.42", "resolved-257", "resolved-263", "unbound-1.24", "edge"]

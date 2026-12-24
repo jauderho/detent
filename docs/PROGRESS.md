@@ -8,6 +8,17 @@ phase or a self-contained piece of work finishes.
 Entries up to 2026-10-14 are in [`PROGRESS_ARCHIVE.md`](PROGRESS_ARCHIVE.md),
 unchanged. Look there for an older item id or date.
 
+## 2026-12-24 - Six modules follow the newest upstream releases
+
+- Tracked now: glibc 2.44, util-linux 2.42.4, systemd 263 (network, resolver),
+  nfs-utils 3.2.1 and samba 4.25.4. Upstream manuals and parsers were compared.
+- samba: `persistent handles`, `persistent handles durability` and `continuous
+  availability` need 4.25, and `validate` says so.
+- nfs: `read_io=` and `write_io=` need nfs-utils 3.2.1. detent does not detect
+  the nfs-utils version, so on a real host this is a warning, not an error.
+- hosts and mounts: no format change. network and resolver: the new keys are
+  not modeled and stay as written.
+
 ## 2026-12-24 - Rust updates, and P-384 in place of P-256
 
 - 26 Rust packages updated, each at least 7 days old. `tokio` stays at 1.54.2

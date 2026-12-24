@@ -362,7 +362,7 @@ static DESCRIPTOR: ModuleDescriptor = ModuleDescriptor {
     upstream: Upstream {
         project: "util-linux",
         repo_url: "https://github.com/util-linux/util-linux.git",
-        tracked_version: "2.42.3",
+        tracked_version: "2.42.4",
         release_feed: Some("https://github.com/util-linux/util-linux/releases.atom"),
         docs: &["https://man7.org/linux/man-pages/man5/fstab.5.html"],
     },

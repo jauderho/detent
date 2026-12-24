@@ -44,6 +44,7 @@ use detent_core::descriptor::{
 use detent_core::diag::{Diagnostic, Diagnostics, FieldPath, MessageId, Severity};
 use detent_core::doc::{Document, LineKind};
 use detent_core::module::{ConfigModule, EditError, EditReport, ModelError, ParseError};
+use detent_core::version::since_diagnostic;
 
 // ------------------------------------------------------------------------- model
 
@@ -378,9 +379,9 @@ static NFS_DESCRIPTOR: ModuleDescriptor = ModuleDescriptor {
         // The assignment's candidate URLs were verified and are dead:
         // `https://git.linux-nfs.org/?p=nfs-utils.git` is 404 and the kernel.org
         // mirror does not exist. This is the live cgit repository; its tag list
-        // carries `nfs-utils-2-9-2` as the newest non-rc stable release.
+        // carries `nfs-utils-3-2-1` as the newest non-rc stable release.
         repo_url: "https://git.linux-nfs.org/?p=steved/nfs-utils.git",
-        tracked_version: "2.9.2",
+        tracked_version: "3.2.1",
         // nfs-utils publishes no release atom feed, so the descriptor carries
         // `None` and upstream-watch falls back to comparing tags in `repo_url`.
         release_feed: None,
@@ -526,7 +527,12 @@ fn includes_sys(flavors: &[&str]) -> bool {
 }
 
 /// Checks one export's path and every client on its line.
-fn validate_export(export: &Export, index: usize, diagnostics: &mut Diagnostics) {
+fn validate_export(
+    export: &Export,
+    index: usize,
+    ctx: ValidationCtx<'_>,
+    diagnostics: &mut Diagnostics,
+) {
     let path_field = FieldPath::new(format!("entries/{index}/path"));
     if export.path.is_empty() {
         diagnostics.push(Diagnostic::new(Severity::Error, EMPTY_PATH).with_field(path_field));
@@ -550,7 +556,7 @@ fn validate_export(export: &Export, index: usize, diagnostics: &mut Diagnostics)
         );
     }
     for (client_index, client) in export.clients.iter().enumerate() {
-        validate_client(client, index, client_index, diagnostics);
+        validate_client(client, index, client_index, ctx, diagnostics);
     }
     // A rendered line ending in `\` would be refused by `render_line`, so an
     // API-supplied model ending that way must be an Error even if the fields
@@ -578,10 +584,25 @@ fn validate_export(export: &Export, index: usize, diagnostics: &mut Diagnostics)
     }
 }
 
+/// Options an older nfs-utils refuses, with the release that introduced each.
+/// `exportfs` stops reading the file at an option it does not know, so that export
+/// and all later ones are lost (`export_read`, `support/export/export.c`). Add a row
+/// when `upstream-watch` finds an option new in a release, and cite its source.
+///
+/// * `read_io=`/`write_io=`: exports(5) and `support/nfs/exports.c` in 3.2.1;
+///   absent from both in 3.1.1.
+const OPTION_SINCE: &[(&str, &str)] = &[("read_io", "3.2.1"), ("write_io", "3.2.1")];
+
 /// Checks one client of one export: shape errors first, then the classic
 /// footguns (`no_root_squash`, world-writable exports, `sec=sys`), then the
 /// explicitness recommendations.
-fn validate_client(client: &Client, index: usize, client_index: usize, out: &mut Diagnostics) {
+fn validate_client(
+    client: &Client,
+    index: usize,
+    client_index: usize,
+    ctx: ValidationCtx<'_>,
+    out: &mut Diagnostics,
+) {
     let host_field = FieldPath::new(format!("entries/{index}/clients/{client_index}/host"));
     if client.host.is_empty() {
         out.push(Diagnostic::new(Severity::Error, EMPTY_HOST).with_field(host_field));
@@ -611,6 +632,18 @@ fn validate_client(client: &Client, index: usize, client_index: usize, out: &mut
                     .with_field(field.clone())
                     .with_arg("option", option.clone()),
             );
+        }
+        if let Some((name, _)) = option.split_once('=')
+            && let Some((_, since)) = OPTION_SINCE.iter().find(|(known, _)| *known == name)
+            && let Some(found) = since_diagnostic(
+                ctx.profile,
+                NFS_DESCRIPTOR.upstream.project,
+                name,
+                since,
+                field.clone(),
+            )
+        {
+            out.push(found);
         }
         if option == "no_root_squash" {
             out.push(
@@ -729,10 +762,10 @@ impl ConfigModule for NfsModule {
     /// warnings mean valid-but-likely-not-what-you-meant; recommendations mean
     /// fine-but-better-exists. Findings about one field carry a [`FieldPath`]
     /// (`entries/{i}/...`) so the UI can point at the control.
-    fn validate(model: &Self::Model, _ctx: &ValidationCtx<'_>) -> Diagnostics {
+    fn validate(model: &Self::Model, ctx: &ValidationCtx<'_>) -> Diagnostics {
         let mut diagnostics = Diagnostics::new();
         for (index, item) in model.entries.iter().enumerate() {
-            validate_export(item, index, &mut diagnostics);
+            validate_export(item, index, *ctx, &mut diagnostics);
         }
         diagnostics
     }
@@ -1293,6 +1326,34 @@ mod tests {
         assert!(!has(&m, SUBTREE_UNDECIDED, Severity::Recommendation));
         assert!(!has(&m, ROOT_SQUASH_UNDECIDED, Severity::Recommendation));
         assert!(!has(&m, SYNC_UNDECIDED, Severity::Recommendation));
+    }
+
+    // --------------------------------------------------------------- version-gated
+
+    fn version_findings(option: &str, version: Option<&str>) -> Vec<(Severity, String)> {
+        let mut host = profile(Os::Linux);
+        if let Some(version) = version {
+            host.service_versions
+                .insert("nfs-utils".to_owned(), version.to_owned());
+        }
+        let m = model(vec![export("/srv", &[client("10.0.0.1", &[option])])]);
+        NfsModule::validate(&m, &ValidationCtx::new(&host))
+            .into_iter()
+            .filter(|d| d.id.as_str().starts_with("core-version-"))
+            .map(|d| (d.severity, d.id.as_str().to_owned()))
+            .collect()
+    }
+
+    #[test]
+    fn io_mode_options_need_nfs_utils_3_2_1() {
+        let too_old = vec![(Severity::Error, "core-version-too-old".to_owned())];
+        let unknown = vec![(Severity::Warning, "core-version-unknown".to_owned())];
+        for option in ["read_io=direct", "write_io=dontcache"] {
+            assert_eq!(version_findings(option, Some("3.1.1")), too_old, "{option}");
+            assert_eq!(version_findings(option, Some("3.2.1")), vec![], "{option}");
+            assert_eq!(version_findings(option, None), unknown, "{option}");
+        }
+        assert_eq!(version_findings("fsid=0", None), vec![]);
     }
 
     // -------------------------------------------------------------------- defaults
