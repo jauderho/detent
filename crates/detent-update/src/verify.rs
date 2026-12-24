@@ -145,14 +145,7 @@ fn verify_for_identity(
     if !san_matches && !build_signer_is(&parsed_leaf, pinned) {
         return Err(VerificationError::IdentityMismatch);
     }
-    let modern_issuer = parsed_leaf.extensions().iter().any(|extension| {
-        extension.oid.to_id_string() == ISSUER_V2_OID
-            && der_utf8_string(extension.value) == Some(ISSUER.as_bytes())
-    });
-    let legacy_issuer = parsed_leaf.extensions().iter().any(|extension| {
-        extension.oid.to_id_string() == ISSUER_OID && extension.value == ISSUER.as_bytes()
-    });
-    if !modern_issuer && !legacy_issuer {
+    if !issuer_is_github(&parsed_leaf) {
         return Err(VerificationError::IssuerMismatch);
     }
     // Every leaf, with either issuer extension, needs a verified SCT.
@@ -799,6 +792,16 @@ fn precert_tbs(tbs: &[u8]) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(out_fields.len().saturating_add(4));
     der_push(&mut out, 0x30, &out_fields)?;
     Some(out)
+}
+
+/// Whether one of the leaf's Fulcio issuer extensions names [`ISSUER`]: the
+/// current one holds a DER `UTF8String`, the legacy one the bare text.
+fn issuer_is_github(leaf: &X509Certificate<'_>) -> bool {
+    leaf.extensions().iter().any(|extension| {
+        let oid = extension.oid.to_id_string();
+        (oid == ISSUER_V2_OID && der_utf8_string(extension.value) == Some(ISSUER.as_bytes()))
+            || (oid == ISSUER_OID && extension.value == ISSUER.as_bytes())
+    })
 }
 
 /// Whether the leaf's Fulcio build-signer URI extension
@@ -2280,6 +2283,120 @@ mod tests {
             staging_checkpoint(&decoded, &other_trust),
             Err(VerificationError::SetInvalid)
         );
+    }
+
+    /// OID arcs, and the DER or raw content.
+    type TestExtension = (&'static [u64], Vec<u8>);
+
+    /// A self-signed leaf with `extensions`.
+    fn leaf_with(extensions: &[TestExtension]) -> Vec<u8> {
+        use rcgen::{CertificateParams, CustomExtension, KeyPair};
+        let mut params = CertificateParams::default();
+        params.custom_extensions = extensions
+            .iter()
+            .map(|(oid, content)| CustomExtension::from_oid_content(oid, content.clone()))
+            .collect();
+        let key = KeyPair::generate().expect("key");
+        params.self_signed(&key).expect("leaf").der().to_vec()
+    }
+
+    fn utf8_string(text: &str) -> Vec<u8> {
+        let mut der = Vec::new();
+        der_push(&mut der, 0x0c, text.as_bytes()).expect("short text");
+        der
+    }
+
+    const FULCIO_ISSUER: &[u64] = &[1, 3, 6, 1, 4, 1, 57264, 1, 1];
+    const FULCIO_ISSUER_V2: &[u64] = &[1, 3, 6, 1, 4, 1, 57264, 1, 8];
+    const FULCIO_BUILD_SIGNER: &[u64] = &[1, 3, 6, 1, 4, 1, 57264, 1, 9];
+    /// An extension that neither check reads.
+    const FULCIO_OTHER: &[u64] = &[1, 3, 6, 1, 4, 1, 57264, 1, 11];
+
+    #[test]
+    fn the_issuer_must_be_in_an_issuer_extension() {
+        let bare = || ISSUER.as_bytes().to_vec();
+        let other = "https://issuer.example";
+        let cases: [(&str, &[TestExtension], bool); 7] = [
+            ("current", &[(FULCIO_ISSUER_V2, utf8_string(ISSUER))], true),
+            ("legacy", &[(FULCIO_ISSUER, bare())], true),
+            ("no extension", &[], false),
+            (
+                "current, other issuer",
+                &[(FULCIO_ISSUER_V2, utf8_string(other))],
+                false,
+            ),
+            (
+                "legacy, other issuer",
+                &[(FULCIO_ISSUER, other.as_bytes().to_vec())],
+                false,
+            ),
+            (
+                "the DER text in another extension",
+                &[(FULCIO_OTHER, utf8_string(ISSUER))],
+                false,
+            ),
+            (
+                "the bare text in another extension",
+                &[(FULCIO_OTHER, bare())],
+                false,
+            ),
+        ];
+        for (name, extensions, accepted) in cases {
+            let der = leaf_with(extensions);
+            let (_, leaf) = X509Certificate::from_der(&der).expect("leaf");
+            assert_eq!(issuer_is_github(&leaf), accepted, "{name}");
+        }
+    }
+
+    #[test]
+    fn the_build_signer_must_be_in_its_own_extension() {
+        let pinned = "https://github.com/o/r/.github/workflows/w.yml@refs/tags/v1";
+        for (oid, text, accepted) in [
+            (FULCIO_BUILD_SIGNER, pinned, true),
+            (FULCIO_BUILD_SIGNER, "https://github.com/o/r", false),
+            (FULCIO_OTHER, pinned, false),
+        ] {
+            let der = leaf_with(&[(oid, utf8_string(text))]);
+            let (_, leaf) = X509Certificate::from_der(&der).expect("leaf");
+            assert_eq!(build_signer_is(&leaf, pinned), accepted, "{text}");
+        }
+    }
+
+    #[test]
+    fn an_indefinite_der_length_is_refused() {
+        let mut der = vec![0x30, 0x80];
+        der.extend_from_slice(&[0; 0x80]);
+        assert_eq!(der_tlv(&der), None);
+    }
+
+    /// A `dsse` entry must carry the signature and the payload hash of this
+    /// bundle; each is refused on its own.
+    #[test]
+    fn a_dsse_body_must_match_the_signature_and_the_payload() {
+        let (mut decoded, _) = staging_log();
+        let signature = BASE64.encode(&decoded.dsse_signature);
+        let hash = hex_lower(&Sha256::digest(&decoded.dsse_payload));
+        let check = |signature: &str, hash: &str| {
+            let body = serde_json::json!({"spec": {
+                "signatures": [{"signature": signature}],
+                "payloadHash": {"algorithm": "sha256", "value": hash},
+            }});
+            verify_dsse_body(&decoded, &body)
+        };
+        let refused = Err(VerificationError::SetInvalid);
+        assert_eq!(check(&signature, &hash), Ok(()));
+        assert_eq!(check(&BASE64.encode(b"other"), &hash), refused);
+        assert_eq!(check("not base64!", &hash), refused);
+        assert_eq!(
+            check(&signature, &hex_lower(&Sha256::digest(b"other"))),
+            refused
+        );
+        assert_eq!(verify_dsse_body(&decoded, &serde_json::json!({})), refused);
+
+        // The entry kind selects this check.
+        "dsse".clone_into(&mut decoded.kind);
+        decoded.body = b"{}".to_vec();
+        assert_eq!(verify_body_agreement(&decoded, &[]), refused);
     }
 
     #[test]

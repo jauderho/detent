@@ -95,6 +95,12 @@ jobs:
             echo
             echo "The missed mutants are in missed.txt in the artifact."
           } >> "${GITHUB_STEP_SUMMARY}"
+          # In the signature verifier, one kind of finding is a failure: a whole
+          # function that can be replaced with a constant and no test notices.
+          if grep -E '^crates/detent-update/src/(verify|tsa)\.rs:[0-9:]+ replace [^ ]+ -> ' mutants.out/missed.txt; then
+            echo "::error::a signature check can be removed and no test fails"
+            exit 1
+          fi
 
       - name: Upload mutants.out
         if: always()
