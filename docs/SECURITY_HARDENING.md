@@ -47,7 +47,7 @@ release (compromised token).
 | Short-lived certs (ACME `shortlived` profile, dns-01, device-attest-01) | stolen-cert reuse window | `detent-acme` (Phase 6) | **Called by `detent serve` in the acme process (ADR-015) when `tls.bootstrap = "acme"`; proven against Pebble in a real `serve` run by the CI job `acme-serve` (`scripts/acme-serve-check.sh`, STAGE4 §4.3, C4; passed locally on `x86_64` glibc). Proven by: the same job also proves the server renews a 180 s Pebble certificate on schedule, with no restart (STAGE4 §4.3 item 5, slice S2, `--expect-renewal`).** The `instant-acme` order/account flow, dns-01 providers (Cloudflare, acme-dns and deSEC send over a TLS 1.3, https-only client with a 30 s deadline and a 1 MiB response cap, and errors that never quote a header: `https.rs` tests `a_request_round_trips_over_tls13`, `plain_http_is_refused_without_a_connection`, `an_untrusted_certificate_is_refused_and_the_error_holds_no_secret`, `a_silent_server_hits_the_deadline`, `an_oversize_response_is_refused`; RFC 2136 sends TSIG-signed UPDATEs over TCP with HMAC-SHA2 only (hmac-md5 and hmac-sha1 refused) and accepts only an answer with a valid TSIG from the same key, full-length MAC checked in constant time, TTL 0, time within the fudge, and RCODE NOERROR: `tsig.rs` tests `a_signed_update_matches_the_bytes_dnspython_verified`, `a_dnspython_signed_answer_verifies`, `every_changed_byte_of_a_signed_answer_is_refused`, `an_answer_outside_the_clock_skew_is_refused`, `an_unsigned_answer_is_refused_and_names_its_rcode`; fixtures checked by dnspython in `testdata/tsig_fixture.py`), renewal scheduling, ARI helpers and the device-attest-01 seam exist. **Propagation check (PROGRESS 2026-10-14, Track G dns-01 propagation check):** with the networked providers built, the acme process asks every authoritative nameserver of the zone (found through `/etc/resolv.conf`, or the `[acme] propagation_nameservers` list) for the `_acme-challenge` TXT value over plain UDP, TCP when truncated, through `hickory-net` 0.26.3 (no DNSSEC, TLS or HTTPS feature), and tells the CA to validate only when all of them return it; the poll doubles from 2 s to 15 s and ends at `propagation_timeout_secs` (default 120, `0` turns the check off). The `ACME` seccomp table is unchanged. Proven by `propagation.rs` tests (match, mismatch, partial propagation, CNAME, UDP and TCP against mock servers, a silent server), `confirm_propagated_*` (`order.rs`), the `acme-pebble` runs `pebble_dns01_issuance_with_propagation_check` and `pebble_dns01_unpublished_record_is_never_validated`, and the UDP query that `acme-serve-check.sh` requires in the confined process (THREAT_MODEL ACM-8); live issuance runs only in the CI `acme-pebble` job. `detent serve` checks `bootstrap = "acme"` before the fork (`preflight_names_each_missing_acme_setting`, `preflight_refuses_acme_paths_outside_the_state_root`, `preflight_passes_a_complete_acme_config_with_its_provider`, `preflight_refuses_acme_in_a_build_without_providers` in `serve.rs`) and runs the renewal loop in the acme process. With no `[acme] profile`, an order requests `shortlived` when the CA directory advertises it (else no profile); a configured name is requested as is (`profile = "classic"` opts out): `choose_profile` tests and `flow_tests` `an_advertised_shortlived_profile_rides_the_new_order`, `a_directory_without_shortlived_gets_no_profile_field`, `a_configured_profile_wins_over_the_advertised_default`. See [Gaps](#gaps). |
 | dns-01 provider secret in `secrets.toml`, checked before use: opened `O_NOFOLLOW` (a symlink is refused), regular file only, at most 64 KiB, no group or other permission bit, owned by the effective uid; unknown tables and keys refused; the secret is zeroed on drop and `Debug` prints `[redacted]`; no error quotes the file (a TOML error gives only line and column) | local user who plants or reads the secret file; secret leak through logs or error text | `crates/detent-web/src/secrets.rs`, `crates/detent/src/serve.rs` (`preflight_dns_provider`) | `a_symlink_is_refused_even_to_a_good_file`, `a_file_that_is_not_regular_is_refused`, `a_file_over_64_kib_is_refused_and_64_kib_is_accepted`, `any_group_or_other_permission_bit_is_refused`, `a_file_owned_by_another_user_is_refused`, `unknown_tables_and_keys_are_refused`, `a_parse_error_names_the_place_but_never_quotes_the_file`, `debug_output_redacts_the_secret` (`secrets.rs`); `detent serve` checks the file before the fork only when `[acme.provider]` is set, and refuses to start on a bad file, a missing secret, or a provider that does not build, without quoting the secret: `preflight_refuses_a_secrets_file_it_cannot_trust`, `preflight_refuses_a_provider_without_its_secret`, `preflight_does_not_read_secrets_when_no_provider_is_set`, `preflight_builds_each_configured_provider`, `preflight_refuses_a_provider_that_does_not_build_and_quotes_no_secret` (`crates/detent/src/serve.rs`, `--all-features`), `preflight_refuses_a_provider_this_build_cannot_use` (default features). Log capture (Phase 6 task 2): a distinctive secret, in every casing and in base64 and hex, is absent from every provider error and `Debug` (`no_http_provider_error_holds_the_credential`, `a_refused_tsig_update_holds_no_key_material`, `a_rejected_credential_is_not_quoted_by_its_constructor`, `debug_of_every_secret_holder_holds_no_secret`, `providers.rs`) and from the captured log of the acme loop, with real providers that fail and with unusable account files (`a_failed_present_through_a_real_provider_leaves_no_secret_in_the_log`, `the_debug_of_every_type_that_holds_a_secret_is_redacted`, `an_unusable_account_file_is_never_logged`, `the_secret_finder_sees_every_form`, `crates/detent/src/acme.rs`, `--all-features`) |
 | Bootstrap certificate key is ECDSA P-256 | weak or unexpected key type on the first-boot certificate | `crates/detent-web/src/tls.rs` (`bootstrap_self_signed`) | `the_bootstrap_certificate_key_is_ecdsa_p256` (`crates/detent-web/tests/tls.rs`) parses the certificate's SubjectPublicKeyInfo and checks `id-ecPublicKey` and the `secp256r1` curve. |
-| Key exchange prefers `X25519MLKEM768` (PLAN §2.7) | harvest-now-decrypt-later capture of the session key | `crates/detent-web/src/tls.rs` (`crypto_provider`) | **Control not met; no passing test.** The test was written and fails: a client that offers `X25519` then `X25519MLKEM768` negotiates `X25519`. `crypto_provider()` lists the groups as `X25519, secp256r1, secp384r1, X25519MLKEM768` because the workspace builds rustls with `default-features = false`, which leaves out `prefer-post-quantum`. See [Gaps](#gaps). |
+| Key exchange prefers `X25519MLKEM768` (PLAN §2.7) | harvest-now-decrypt-later capture of the session key | `crates/detent-web/src/tls.rs` (`crypto_provider`) | `key_exchange_prefers_x25519mlkem768` (`crates/detent-web/tests/tls.rs`): the provider ranks the hybrid group first, and a client that offers it first gets it. rustls takes the group in the client's order, so a client that offers `X25519` first still gets `X25519`. A `crypto-ring` build has no hybrid group. |
 | HSTS `max-age=63072000; includeSubDomains` | protocol downgrade via a stripped first request | `crates/detent-web/src/headers.rs` | `every_header_is_present_with_its_exact_value` (asserts the exact `Strict-Transport-Security` value; `headers.rs`) |
 
 ## Web (Argon2id + rate limits + sessions/CSRF/CSP)
@@ -152,13 +152,9 @@ release (compromised token).
 
 PLAN Phase 4 task 1 asks for an external (non-rustls) check: `openssl
 s_client -tls1_2` fails, `-tls1_3` succeeds, ALPN negotiates `h2`, plus a
-`testssl.sh` CI job. `scripts/tls-check.sh` (added by this change) implements
-the `openssl s_client`/ALPN half of that against a running `detent serve`
-instance; see its `--help` for usage. It is **not wired into CI** — `detent
-serve` needs root and a `detent` system account, which means running it in a
-container, and no such container test job exists yet. `scripts/tls-check.sh
---help` documents the manual procedure. `testssl.sh` itself is not invoked by
-anything in this repository yet.
+`testssl.sh` CI job. `scripts/tls-check.sh` does the `openssl s_client` and
+ALPN part. The CI job `acme-serve` runs it against a real `detent serve`, and
+`--help` gives the manual procedure. `testssl.sh` is not run (gap 12).
 
 ---
 
@@ -178,12 +174,11 @@ quietly into the tables above.
    says `# CONFIG_SECURITY_LANDLOCK is not set`. It is not a matter of adding
    `lsm=` to `cmdline.txt` — the LSM is not compiled in, so no boot parameter
    can turn it on, and an operator would need a custom kernel. `detent doctor`
-   reports this correctly (`warn landlock: capability`) and `require_landlock`
+   warns that `serve` runs without filesystem confinement, and `require_landlock`
    defaults to `false`, so detent runs — but on the most common SBC it runs
    with filesystem confinement absent, leaving seccomp and the capability drop.
    Ubuntu 26.04 on x86_64 has it (`lockdown,capability,landlock,yama,apparmor,
-   ima,evm`). Worth stating in the operator documentation rather than leaving
-   to be discovered, given how much of PLAN §2.4 rests on Landlock.
+   ima,evm`). The README states this limit under "Security".
 3. **`detent-web` coverage is 97%, not the 100% PLAN Phase 4 sets as its own
    acceptance criterion** (`coverage-baseline.json`). The file's own note says
    what's missing: error paths that need a failing syscall to reach
@@ -219,11 +214,10 @@ quietly into the tables above.
    covers, and both were found only because someone went looking for the
    evidence behind a checklist item. That is the argument for the document.
 
-6. **`PR_SET_DUMPABLE=0` has no dedicated test.** `harden_dumpable()`
-   (`crates/detent-platform/src/sandbox/linux.rs`) is called and its outcome
-   folded into `confine()`'s result struct, but no test reads
-   `/proc/self/status`'s `Dumpable:` field the way
-   `no_new_privs_is_set_afterwards` does for `NoNewPrivs:`.
+6. ~~**`PR_SET_DUMPABLE=0` has no dedicated test.**~~ **Fixed.**
+   `dumpable_is_cleared_by_confine`
+   (`crates/detent-platform/src/sandbox/linux.rs`) reads the flag back with
+   `PR_GET_DUMPABLE` and checks that `confine()` reports the step as applied.
 7. **Landlock-absent degradation is only partly tested.** `confine()`'s
    behavior when Landlock is unavailable is tested
    (`confine_is_all_unavailable_and_never_errs_off_linux`). The startup
@@ -232,22 +226,19 @@ quietly into the tables above.
    (`doctor_reports_the_confinement_each_role_recorded`, `doctor.rs`). No
    test yet runs a real confinement without Landlock and then reads the
    `doctor` output.
-8. **systemd unit hardening (`packaging/systemd/detent.service`,
-   `systemd-analyze security` ≤ 2.5 / ≤ 1.8) is spike evidence, not a
-   regression test.** The unit file exists and cites `docs/spikes/02-sandbox.md`
-   in its own header, but nothing in CI re-measures `systemd-analyze security`
-   against it to catch a future regression.
+8. ~~**systemd unit hardening is spike evidence, not a regression test.**~~
+   **Fixed 2026-10-14.** The CI job `systemd-security` runs
+   `systemd-analyze security` on each packaged unit and fails above 2.6
+   (`detent.service`, root-confined), 1.8 (capability-user) or 2.2
+   (`detent-update@.service`).
 9. ~~**"Only one pending commit at a time" has no explicit negative test.**~~ **Fixed 2026-10-09.**
    `a_second_commit_confirm_apply_while_one_is_pending_writes_nothing`
    (`crates/detent-ops/tests/engine.rs`) asserts that a second `Apply` while one
    commit is pending is refused with `CommitPending` and writes nothing.
-10. **A PLAN §2.7 control fails its test (found 2026-10-14).** The test was
-   written and not committed, since it fails.
-   * Key exchange: the server ranks `X25519MLKEM768` last, not first.
-
-   `/metrics` and directory paths answered 200 with the app shell; fixed
-   2026-10-14 (see the `/metrics` row above). The `Server` header test passes
-   and is in the table above.
+10. ~~**The server ranks `X25519MLKEM768` last, not first.**~~ **Fixed
+   2026-10-14** with `rustls/prefer-post-quantum`; see the key exchange row
+   above. `/metrics` and directory paths answered 200 with the app shell; also
+   fixed 2026-10-14 (see the `/metrics` row above).
 11. ~~**Reproducible builds, SBOM, provenance and immutable releases** are
    Phase 9 work with no evidence in this document.~~ **Fixed 2026-10-09** for
    reproducible builds, SBOM and provenance (`release.yml` jobs `reproducible`,
@@ -261,11 +252,11 @@ quietly into the tables above.
    job `acme-serve`, `scripts/acme-serve-check.sh`; STAGE4 §4.3, C4). It
    passed locally on `x86_64` glibc and still has to pass on a real runner;
    aarch64 is not traced.
-12. **`testssl.sh` is not invoked anywhere in this repository.** PLAN Phase 4
-    task 1 names it explicitly ("CI job, allow network"); no such job exists.
-    `scripts/tls-check.sh` (added by this change) covers the
-    `openssl s_client`/ALPN portion of task 1 but not the weak-cipher-suite
-    sweep `testssl.sh` performs.
+12. **`testssl.sh` is not run.** Accepted by the owner on 2026-10-14
+    (`DECISIONS.md`, TM-G16). `scripts/tls-check.sh` runs in the CI job
+    `acme-serve` and covers TLS 1.2 refusal, TLS 1.3 and ALPN, but not the
+    weak-cipher sweep. The binary has no TLS 1.2 code, so only the TLS 1.3
+    suites exist.
 13. ~~**Output escaping in the admin UI (React) is not yet applicable** — `web/src`
     has Phase 4's bootstrap only (`index.html`, the theme script, base CSS);
     no application/form code exists yet (Phase 5).~~ **Fixed 2026-10-09:**
