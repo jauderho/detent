@@ -839,8 +839,10 @@ mod tests {
     }
 
     fn txt_record(owner: &str, strings: &[&str]) -> Record {
-        let data = strings.iter().map(|s| (*s).to_owned()).collect();
-        Record::from_rdata(name(owner), 60, RData::TXT(TXT::new(data)))
+        // An over-long string gives an empty record, and the test then fails.
+        let data = TXT::try_new(strings.iter().map(|s| s.as_bytes()))
+            .map_or(RData::Update0(RecordType::TXT), RData::TXT);
+        Record::from_rdata(name(owner), 60, data)
     }
 
     fn authority(fixed: Vec<SocketAddr>, resolvers: Vec<SocketAddr>, ns_port: u16) -> DnsAuthority {
