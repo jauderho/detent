@@ -1,0 +1,49 @@
+name: Scheduled runs
+
+# Nobody is told when a nightly or weekly run fails, so this keeps one issue
+# that lists them (rules: scripts/scheduled-runs.sh). It polls on its own
+# schedule because a `workflow_run` trigger runs with write access after any
+# run, including one from a fork. A manual dispatch is always a dry run.
+
+on:
+  schedule:
+    - cron: "41 16 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  report:
+    name: Report failed scheduled runs
+    runs-on: ubuntu-26.04
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@dc2769abcc0fcfbadfc1df54081c1608579ef6b2 # v2.22.2
+        with:
+          egress-policy: audit
+
+      - name: Checkout Code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check the last scheduled runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          flags=(--verbose)
+          if [[ "${EVENT_NAME}" == "workflow_dispatch" ]]; then
+            flags+=(--dryrun)
+          fi
+          scripts/scheduled-runs.sh check "${flags[@]}"

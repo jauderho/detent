@@ -25,9 +25,17 @@ env:
   RUSTUP_TOOLCHAIN: nightly
 
 jobs:
+  # One job for all targets needs about 10 hours at the nightly time and hit
+  # the 6-hour job limit, so the targets are split. A target goes to the shard
+  # `index in "cargo fuzz list" % SHARDS`, so a new target needs no change here.
   fuzz:
-    name: cargo-fuzz
+    name: cargo-fuzz (shard ${{ matrix.shard }})
     runs-on: ubuntu-26.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
     steps:
       - name: Harden Runner
         uses: step-security/harden-runner@dc2769abcc0fcfbadfc1df54081c1608579ef6b2 # v2.22.2
@@ -43,7 +51,7 @@ jobs:
       # The previous pin was a SHA that does not exist in this repository, so
       # the step could never have resolved.
       - name: Install nightly Rust toolchain
-        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: nightly
 
@@ -58,6 +66,8 @@ jobs:
       - name: Run fuzz targets
         env:
           MAX_TOTAL_TIME: ${{ github.event_name == 'schedule' && '1200' || '60' }}
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ strategy.job-total }}
         run: |
           set -euo pipefail
           # fuzz/Cargo.toml exists from Phase 1 onward, but `cargo fuzz build`
@@ -73,12 +83,16 @@ jobs:
             exit 0
           fi
           status=0
+          index=0
           # `cargo-fuzz` is distributed as a musl-static binary, so its
           # compiled-in default `--target` is `x86_64-unknown-linux-musl`,
           # whose statically linked libc rejects `-Zsanitizer=address`.
           # Override to gnu: the runner's nightly has that std preinstalled.
           while IFS= read -r target; do
             [[ -z "${target}" ]] && continue
+            mine=$((index % SHARDS == SHARD))
+            index=$((index + 1))
+            [[ "${mine}" -eq 1 ]] || continue
             echo "::group::fuzz target: ${target}"
             if ! cargo fuzz run --target=x86_64-unknown-linux-gnu "${target}" -- "-max_total_time=${MAX_TOTAL_TIME}"; then
               status=1
@@ -91,7 +105,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: fuzz-artifacts
+          name: fuzz-artifacts-${{ matrix.shard }}
           path: fuzz/artifacts
           retention-days: 14
           if-no-files-found: ignore

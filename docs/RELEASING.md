@@ -72,6 +72,7 @@ jobs its paths need, and the heavy jobs run after the merge.
 | Miri (FFI soundness), both semver jobs, cargo-geiger, both ACME end to end jobs, Rust on macOS | no | yes |
 | systemd-analyze security (packaged units) | `shell` (`packaging/`, `scripts/`, `.github/`) | yes |
 | cargo-fuzz (`fuzz.yml`) | no | push to main (crates, fuzz), nightly, manual |
+| Scheduled runs (`scheduled-runs.yml`) | no | daily, manual (dry run) |
 
 `systemd-security` runs `systemd-analyze security --offline=true` on copies
 of the packaged units, so it starts nothing: `detent.service` (fails above

@@ -5,6 +5,23 @@ A running handoff log, so another agent can pick the work up cold.
 file is the rolling state**. Append a dated entry at the top of the log when a
 phase or a self-contained piece of work finishes.
 
+## 2026-12-24 - Scheduled CI runs finish and report
+
+Nightly `ci.yml` had failed since 2026-11-22 and nobody was told.
+- `fuzz.yml` runs its 31 targets in eight jobs. One job hit the 6-hour limit
+  after 18 targets.
+- `scheduled-runs.yml` keeps one issue, "Scheduled runs are failing". It lists
+  each workflow whose last scheduled run failed, and closes when all pass.
+- `rebuild-verify.yml` is skipped until a release exists.
+- `upstream-watch.sh` corrects and closes its issues. Before, it only opened.
+- `cmd | grep -q` under `pipefail` can turn a match into a failure. That could
+  hide `ring` in `ci.yml` and the security marker in `release.yml`. Use
+  `grep -q ... <<<"$(cmd)"`.
+- Trap: `gh issue list --author app/github-actions` matches nothing. Use
+  `--author 'github-actions[bot]'`.
+- The six cancelled macOS jobs never got a runner (GitHub capacity). Re-run
+  them; there is nothing to fix here.
+
 ## 2026-12-24 - serde_json stack overflow (RUSTSEC-2026-0650)
 
 A 9.3 KB request to `/api/v1/modules/{id}/validate` with a read token

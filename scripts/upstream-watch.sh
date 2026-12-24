@@ -15,15 +15,19 @@
 #             nothing when no tag matches.
 #   check     For every crates/modules/*/upstream.toml (not _template), list the
 #             tags of `tags_repo` (default: `repo_url`) with `git ls-remote`,
-#             select the newest release and open an issue only when it is newer
-#             than `tracked_version`. Exits 1 when the newest release of a
-#             module cannot be found or the open issues cannot be listed.
+#             select the newest release and keep one issue per module in step:
+#             open it when the release is newer than `tracked_version`, correct
+#             its title when the versions change, and close it when the module
+#             is current. Only issues opened by GitHub Actions are touched.
+#             Exits 1 when the newest release of a module cannot be found or
+#             the open issues cannot be listed.
 #   selftest  Run `select` over the recorded tag lists in
 #             scripts/fixtures/upstream-watch/<module>.tags and compare with the
-#             expected versions below. Needs no network.
+#             expected versions below. Then run the issue logic against a
+#             stand-in for `gh`. Needs no network.
 #
 # Switches:
-#   --dryrun       Print the issue that would be opened; run no `gh` command.
+#   --dryrun       Print what the check found; run no `gh` command.
 #   --verbose, -v  Print step-level progress to stderr.
 #   --root <path>  Repository root (default: parent of this script's directory).
 #   -h, --help     Print this text.
@@ -81,8 +85,33 @@ newer_than() {
   [[ "$1" != "$2" && "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -1)" == "$1" ]]
 }
 
+# sync_issue <id> <title>: keep the module's one open issue in step. An empty
+# title means that the module is current.
+sync_issue() {
+  local id="$1" title="$2" open number old
+  open="$(gh issue list --author 'github-actions[bot]' --state open --limit 200 \
+    --json number,title \
+    --jq "[.[] | select(.title | startswith(\"upstream ${id} moved:\"))][0] // empty | \"\\(.number) \\(.title)\"")" || {
+    echo "could not list issues for ${id}" >&2
+    return 1
+  }
+  number="${open%% *}"
+  old="${open#* }"
+  if [[ -z "${title}" ]]; then
+    [[ -z "${number}" ]] ||
+      gh issue close "${number}" --comment "The tracked version is current."
+  elif [[ -z "${number}" ]]; then
+    gh issue create --title "${title}" \
+      --body "Diff docs, add/deprecate options in the schema, add fixtures, bump \`tracked_version\`, add \`since\`. (PLAN §2.3)"
+  elif [[ "${old}" != "${title}" ]]; then
+    gh issue edit "${number}" --title "${title}"
+  else
+    echo "issue ${number} is up to date for ${id}"
+  fi
+}
+
 cmd_check() {
-  local failed=0 toml id tracked repo latest existing title
+  local failed=0 toml id tracked repo latest title
   for toml in "${root}"/crates/modules/*/upstream.toml; do
     id="$(basename "$(dirname "${toml}")")"
     [[ "${id}" == _template ]] && continue
@@ -103,29 +132,18 @@ cmd_check() {
       failed=1
       continue
     fi
-    if ! newer_than "${latest}" "${tracked}"; then
+    title=""
+    if newer_than "${latest}" "${tracked}"; then
+      title="upstream ${id} moved: tracked ${tracked}, latest ${latest}"
+      echo "${id} drifted: tracked=${tracked} latest=${latest}"
+    else
       echo "${id} current: tracked=${tracked} latest=${latest}"
-      continue
     fi
-    title="upstream ${id} moved: tracked ${tracked}, latest ${latest}"
-    echo "${id} drifted: tracked=${tracked} latest=${latest}"
     if [[ "${dryrun}" -eq 1 ]]; then
-      echo "dryrun: would open issue: ${title}"
+      echo "dryrun: ${id} issue title would be: ${title:-<no open issue>}"
       continue
     fi
-    if ! existing="$(gh issue list --search "upstream ${id} moved in:title" \
-      --state open --limit 1 --json title --jq length)"; then
-      echo "could not list issues for ${id}" >&2
-      failed=1
-      continue
-    fi
-    if [[ "${existing}" != "0" ]]; then
-      echo "issue already open for ${id}; skipping"
-      continue
-    fi
-    gh issue create --title "${title}" \
-      --body "Diff docs, add/deprecate options in the schema, add fixtures, bump \`tracked_version\`, add \`since\`. (PLAN §2.3)" ||
-      failed=1
+    sync_issue "${id}" "${title}" || failed=1
   done
   return "${failed}"
 }
@@ -141,6 +159,28 @@ declare -a EXPECTED=(
   "resolver 262"
   "samba 4.25.0"
 )
+
+# expect_sync <name> <open issue> <id> <title> <wanted gh call>: run sync_issue
+# with a stand-in for `gh` that answers `issue list` with <open issue> and
+# prints every other call.
+expect_sync() {
+  local name="$1" fake_open="$2" got
+  gh() {
+    if [[ "$2" == list ]]; then
+      echo "${fake_open}"
+    else
+      echo "$2 $3 $4 $5"
+    fi
+  }
+  got="$(sync_issue "$3" "$4")"
+  unset -f gh
+  if [[ "${got}" == "$5" ]]; then
+    echo "ok   ${name}"
+  else
+    echo "FAIL ${name}: want '$5', got '${got}'"
+    return 1
+  fi
+}
 
 cmd_selftest() {
   local failed=0 entry id want got toml fx
@@ -175,6 +215,18 @@ cmd_selftest() {
     echo "FAIL equal versions count as newer"
     failed=1
   }
+  local new="upstream nfs moved: tracked 1, latest 3"
+  expect_sync "drift opens an issue" "" nfs "${new}" \
+    "create --title ${new} --body" || failed=1
+  expect_sync "a stale title is corrected" \
+    "7 upstream nfs moved: tracked 1, latest 2" nfs "${new}" \
+    "edit 7 --title ${new}" || failed=1
+  expect_sync "a correct issue stays" "7 ${new}" nfs "${new}" \
+    "issue 7 is up to date for nfs" || failed=1
+  expect_sync "a current module closes its issue" "7 ${new}" nfs "" \
+    "close 7 --comment The tracked version is current." || failed=1
+  expect_sync "a current module with no issue does nothing" "" nfs "" "" ||
+    failed=1
   return "${failed}"
 }
 

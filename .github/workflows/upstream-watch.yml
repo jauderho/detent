@@ -1,10 +1,10 @@
 name: Upstream watch
 
 # Compares each module's `upstream.toml` tracked_version against the newest
-# upstream release tag (selection rules: scripts/upstream-watch.sh) and opens an
-# issue only when the release is newer (PLAN §2.3, Phase 7 acceptance). A manual
-# dispatch is always a dry run: it prints the issues that would be opened and
-# opens none. Only the schedule opens issues.
+# upstream release tag (selection rules: scripts/upstream-watch.sh). It opens an
+# issue when the release is newer (PLAN §2.3, Phase 7 acceptance), corrects the
+# title when the versions change, and closes the issue when the module is
+# current. A manual dispatch is always a dry run: it changes no issue.
 # To exercise the issue path, set the repository variable
 # `UPSTREAM_WATCH_FAKE_VERSION` to `0.0` and wait for the schedule.
 
