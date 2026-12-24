@@ -8,6 +8,17 @@ phase or a self-contained piece of work finishes.
 Entries up to 2026-10-14 are in [`PROGRESS_ARCHIVE.md`](PROGRESS_ARCHIVE.md),
 unchanged. Look there for an older item id or date.
 
+## 2026-12-24 - Rust updates, and P-384 in place of P-256
+
+- 26 Rust packages updated, each at least 7 days old. `tokio` stays at 1.54.2
+  and `libc` at 0.2.191 because newer ones are too young.
+- The bootstrap certificate and the ACME certificate key are P-384, and the
+  server has no P-256 key exchange (owner; DECISIONS.md has the exceptions).
+- A host keeps its current bootstrap certificate until it is replaced, so an
+  accepted fingerprint stays valid.
+- Trap: `rcgen::KeyPair::generate()` makes P-384 keys since 0.14.12. The test
+  ACME account key names P-256, because `instant-acme` refuses other curves.
+
 ## 2026-12-24 - Documents match the code
 
 - README: all eight modules work, and the sizes come from `size-baseline.json`.

@@ -132,6 +132,7 @@ impl FakeAcme {
             .iter()
             .map(|name| ((*name).to_owned(), serde_json::json!("a profile")))
             .collect();
+        // `instant-acme` signs account requests only with ES256.
         let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256)?;
         let credentials: AccountCredentials = serde_json::from_value(serde_json::json!({
             "id": ACCOUNT_ID,
