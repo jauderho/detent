@@ -98,6 +98,7 @@ web-auth-user-unknown = उस नाम का कोई उपयोगकर�
 web-cert-renew-not-acme = नवीनीकरण के लिए detent.toml में `tls.bootstrap = "acme"` चाहिए।
 web-cert-renew-unavailable = acme क्लाइंट को नवीनीकरण का अनुरोध नहीं मिला; बाद में फिर प्रयास करें।
 web-denied-scope = इस क्रेडेंशियल के पास वह स्कोप नहीं है जो उस कार्रवाई के लिए चाहिए।
+web-engine-busy = बहुत सारे ऑपरेशन प्रतीक्षा में हैं; थोड़ी देर में फिर प्रयास करें।
 web-engine-stopped = ऑपरेशन इंजन अब नहीं चल रहा; सेवा लौटने पर फिर प्रयास करें।
 web-update-not-checked = इस होस्ट पर अभी तक कोई अपडेट जाँच नहीं चली है; root के रूप में `detent update --check` चलाएँ।
 web-request-malformed = अनुरोध की बॉडी उस आकार की नहीं है जिसकी यह एंडपॉइंट अपेक्षा करता है।

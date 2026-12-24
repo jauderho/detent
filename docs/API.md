@@ -211,7 +211,9 @@ status (`bad_request`, `unauthorized`, `forbidden`, `not_found`, `conflict`,
 `unprocessable`, `rate_limited`, `unavailable`, `internal`, …). `message_id`
 is a Fluent id a front end resolves to a localized sentence; it is never a
 raw Rust error string, a stack trace, or anything that reveals the
-implementation. A `429` additionally carries a `Retry-After` header. A `422`
+implementation. A `429` additionally carries a `Retry-After` header. So does a
+`503` `web-engine-busy`: too many operations are waiting, and this one did not
+run. A `422`
 from a rejected `apply` additionally carries a `diagnostics` array — the same
 validation findings `POST .../validate` would have reported — so a client can
 show exactly what was wrong with the candidate model without a second round

@@ -98,6 +98,7 @@ web-auth-user-unknown = 没有该名称的用户。
 web-cert-renew-not-acme = 续期需要在 detent.toml 中设置 `tls.bootstrap = "acme"`。
 web-cert-renew-unavailable = acme 客户端没有收到续期请求；请稍后再试。
 web-denied-scope = 此凭据不具备该操作所需的作用域。
+web-engine-busy = 等待中的操作过多；请稍后重试。
 web-engine-stopped = 操作引擎已不再运行；请在服务恢复后重试。
 web-update-not-checked = 此主机尚未进行过更新检查；请以 root 身份运行 `detent update --check`。
 web-request-malformed = 请求体的结构不是此端点所期望的。

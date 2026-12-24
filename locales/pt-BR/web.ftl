@@ -98,6 +98,7 @@ web-auth-user-unknown = não há usuário com esse nome.
 web-cert-renew-not-acme = a renovação exige `tls.bootstrap = "acme"` em detent.toml.
 web-cert-renew-unavailable = o cliente acme não recebeu a solicitação de renovação; tente novamente mais tarde.
 web-denied-scope = esta credencial não possui o escopo que essa ação exige.
+web-engine-busy = há operações demais em espera; tente novamente em instantes.
 web-engine-stopped = o mecanismo de operações não está mais em execução; tente novamente quando o serviço voltar.
 web-update-not-checked = nenhuma verificação de atualização foi executada neste host ainda; execute `detent update --check` como root.
 web-request-malformed = o corpo da solicitação não tem a forma que este endpoint espera.

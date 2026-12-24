@@ -11,6 +11,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useStepUp } from '@/app/StepUp'
 import { useApiClient } from './ApiProvider'
 import type { ApiClient, ApiResult } from './client'
+import { PENDING_COMMIT_QUERY_KEY } from './commits'
 import { moduleQueryKey } from './modules'
 import { type ApiRequestError, unwrap } from './query'
 import type { components } from './schema'
@@ -70,6 +71,10 @@ export function useRestoreBackup(
   return useMutation({
     mutationFn: (backup: BackupInfo) =>
       unwrap(stepUp(() => restoreBackup(client, moduleId, backup.id, backup.current_hash ?? null))),
+    onError: () => {
+      // As for an apply: the restore can have run and opened a window.
+      void queryClient.invalidateQueries({ queryKey: PENDING_COMMIT_QUERY_KEY })
+    },
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: backupsQueryKey(moduleId) })
       void queryClient.invalidateQueries({ queryKey: moduleQueryKey(moduleId) })

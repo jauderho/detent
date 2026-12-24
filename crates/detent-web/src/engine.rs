@@ -21,16 +21,19 @@
 //!   channel and the engine is not reentrant, so a queue of one is the correct
 //!   shape, not a bottleneck to be optimized away.
 //! * **No runtime worker ever blocks.** The only synchronous call an
-//!   [`EngineHandle`] makes is a non-blocking `mpsc::Sender::send`; the wait is
-//!   a `tokio::sync::oneshot` receive.
+//!   [`EngineHandle`] makes is a non-blocking `mpsc::SyncSender::try_send`;
+//!   the wait is a `tokio::sync::oneshot` receive.
+//! * **The queue is bounded.** One slow operation holds up the others, so at
+//!   most [`QUEUE_DEPTH`] wait. The next one gets [`EngineError::Busy`].
 //! * **A stopped engine is a typed error, never a hang.** A closed channel and
 //!   a dropped reply both surface as [`EngineError::Stopped`].
-//! * **A cancelled request does not cancel the work.** Dropping the future
-//!   drops the reply channel; the operation still completes and is still
-//!   audited, because a half-applied configuration is worse than an unread
-//!   answer.
+//! * **A cancelled request does not cancel work that has started.** Dropping
+//!   the future drops the reply channel; the operation still completes and is
+//!   still audited, because a half-applied configuration is worse than an
+//!   unread answer. Work that has not started is dropped: its caller was told
+//!   that the request failed, so it must not run later.
 
-use std::sync::mpsc::{self, Sender};
+use std::sync::mpsc::{self, SyncSender, TrySendError};
 use std::thread::{self, JoinHandle};
 
 use detent_core::diag::MessageId;
@@ -39,6 +42,10 @@ use detent_ops::{Identity, OpOutcome, Operation, OpsEngine, OpsError};
 use tokio::sync::oneshot;
 
 use crate::authz::ScopedAuthz;
+
+/// How many operations may wait for the engine. A console page asks for about
+/// two per module at once, so this is several pages.
+const QUEUE_DEPTH: usize = 64;
 
 /// One unit of work for the engine thread.
 #[derive(Debug)]
@@ -69,6 +76,9 @@ pub enum EngineError {
     /// The engine ran the operation and it failed.
     #[error(transparent)]
     Ops(#[from] OpsError),
+    /// [`QUEUE_DEPTH`] operations already wait. Nothing was run.
+    #[error("too many operations are waiting for the engine")]
+    Busy,
     /// The engine thread is gone: it was joined, or it panicked. Nothing was
     /// run.
     #[error("the operations engine is no longer running")]
@@ -84,6 +94,7 @@ impl EngineError {
     pub const fn message_id(&self) -> MessageId {
         match *self {
             Self::Ops(ref err) => err.message_id(),
+            Self::Busy => MessageId::new("web-engine-busy"),
             Self::Stopped => MessageId::new("web-engine-stopped"),
         }
     }
@@ -96,14 +107,14 @@ impl EngineError {
 #[derive(Debug, Clone)]
 pub struct EngineHandle {
     /// The engine thread's inbox.
-    jobs: Sender<Job>,
+    jobs: SyncSender<Job>,
 }
 
 impl EngineHandle {
     /// A handle over an arbitrary sender, so a test can build one whose
     /// receiver is already gone — a state [`spawn`] cannot produce.
     #[cfg(test)]
-    const fn from_sender(jobs: Sender<Job>) -> Self {
+    const fn from_sender(jobs: SyncSender<Job>) -> Self {
         Self { jobs }
     }
 
@@ -118,7 +129,7 @@ impl EngineHandle {
     /// [`AppState`]: crate::state::AppState
     #[cfg(test)]
     pub(crate) fn detached() -> Self {
-        let (jobs, inbox) = mpsc::channel();
+        let (jobs, inbox) = mpsc::sync_channel(QUEUE_DEPTH);
         drop(inbox);
         Self::from_sender(jobs)
     }
@@ -129,7 +140,7 @@ impl EngineHandle {
     /// The replier ends when the last handle is dropped.
     #[cfg(test)]
     pub(crate) fn stubbed(outcome: OpOutcome) -> Self {
-        let (jobs, inbox) = mpsc::channel::<Job>();
+        let (jobs, inbox) = mpsc::sync_channel::<Job>(QUEUE_DEPTH);
         thread::spawn(move || {
             while let Ok(job) = inbox.recv() {
                 match job {
@@ -145,12 +156,21 @@ impl EngineHandle {
         Self::from_sender(jobs)
     }
 
+    /// Queue `job` without waiting.
+    fn submit(&self, job: Job) -> Result<(), EngineError> {
+        self.jobs.try_send(job).map_err(|err| match err {
+            TrySendError::Full(_) => EngineError::Busy,
+            TrySendError::Disconnected(_) => EngineError::Stopped,
+        })
+    }
+
     /// Run `op` on behalf of `who` under `authz`, waiting for the engine
     /// thread. The engine refuses and audits what `authz` does not permit.
     ///
     /// # Errors
     ///
     /// [`EngineError::Ops`] when the engine ran the operation and it failed,
+    /// [`EngineError::Busy`] when too many operations wait,
     /// [`EngineError::Stopped`] when the engine thread is gone.
     pub async fn execute(
         &self,
@@ -159,14 +179,12 @@ impl EngineHandle {
         authz: ScopedAuthz,
     ) -> Result<OpOutcome, EngineError> {
         let (reply, answer) = oneshot::channel();
-        self.jobs
-            .send(Job::Execute {
-                op,
-                who,
-                authz,
-                reply,
-            })
-            .map_err(|_closed| EngineError::Stopped)?;
+        self.submit(Job::Execute {
+            op,
+            who,
+            authz,
+            reply,
+        })?;
         answer
             .await
             .map_err(|_dropped| EngineError::Stopped)?
@@ -182,9 +200,7 @@ impl EngineHandle {
     /// [`EngineError::Stopped`] when the engine thread is gone.
     pub async fn pending_commit(&self) -> Result<Option<PendingCommit>, EngineError> {
         let (reply, answer) = oneshot::channel();
-        self.jobs
-            .send(Job::PendingCommit { reply })
-            .map_err(|_closed| EngineError::Stopped)?;
+        self.submit(Job::PendingCommit { reply })?;
         answer
             .await
             .map_err(|_dropped| EngineError::Stopped)?
@@ -201,7 +217,7 @@ impl EngineHandle {
 #[derive(Debug)]
 pub struct EngineThread {
     /// This end keeps the loop alive; [`join`](Self::join) drops it.
-    keepalive: Option<Sender<Job>>,
+    keepalive: Option<SyncSender<Job>>,
     /// The running thread; `None` only after [`join`](Self::join).
     thread: Option<JoinHandle<Result<(), OpsError>>>,
 }
@@ -238,11 +254,13 @@ impl EngineThread {
 /// [`OpsEngine::shutdown`].
 #[must_use]
 pub fn spawn(engine: OpsEngine) -> (EngineHandle, EngineThread) {
-    let (jobs, inbox) = mpsc::channel::<Job>();
+    let (jobs, inbox) = mpsc::sync_channel::<Job>(QUEUE_DEPTH);
     let thread = thread::spawn(move || {
         let mut engine = engine;
         while let Ok(job) = inbox.recv() {
             match job {
+                // The caller gave up before the work started.
+                Job::Execute { reply, .. } if reply.is_closed() => {}
                 Job::Execute {
                     op,
                     who,
@@ -254,6 +272,7 @@ pub fn spawn(engine: OpsEngine) -> (EngineHandle, EngineThread) {
                     // and audited either way, so an unsendable answer is dropped.
                     let _ = reply.send(outcome);
                 }
+                Job::PendingCommit { reply } if reply.is_closed() => {}
                 Job::PendingCommit { reply } => {
                     let _ = reply.send(engine.pending_commit());
                 }
@@ -519,7 +538,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_handle_whose_engine_is_gone_reports_stopped() -> R {
-        let (jobs, inbox) = std::sync::mpsc::channel();
+        let (jobs, inbox) = std::sync::mpsc::sync_channel(1);
         drop(inbox);
         let dead = EngineHandle::from_sender(jobs);
         let err = dead
@@ -538,6 +557,100 @@ mod tests {
             "`web-engine-stopped` is missing from core.ftl"
         );
         Ok(())
+    }
+
+    /// Queue `op` and give up on it at once, as a request that timed out does.
+    async fn abandon(handle: &EngineHandle, op: Operation) -> Option<EngineError> {
+        tokio::select! {
+            biased;
+            answer = handle.execute(op, who(), all()) => answer.err(),
+            () = std::future::ready(()) => None,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_full_queue_refuses_the_next_operation() -> R {
+        // Nothing reads the inbox, so every job stays in the queue.
+        let (jobs, inbox) = std::sync::mpsc::sync_channel(super::QUEUE_DEPTH);
+        let handle = EngineHandle::from_sender(jobs);
+        for _ in 0..super::QUEUE_DEPTH {
+            assert!(abandon(&handle, Operation::ListModules).await.is_none());
+        }
+        let err = abandon(&handle, Operation::ListModules)
+            .await
+            .ok_or("the queue took one more operation")?;
+        assert!(matches!(err, EngineError::Busy), "{err:?}");
+        assert_eq!(err.message_id().as_str(), "web-engine-busy");
+        assert!(matches!(
+            handle.pending_commit().await,
+            Err(EngineError::Busy)
+        ));
+        drop(inbox);
+        Ok(())
+    }
+
+    /// An audit sink that holds the engine at its first record until told to
+    /// go on.
+    struct Held {
+        audit: Arc<CaptureAudit>,
+        started: std::sync::mpsc::SyncSender<()>,
+        go_on: std::sync::Mutex<std::sync::mpsc::Receiver<()>>,
+    }
+
+    impl AuditSink for Held {
+        fn record(&self, record: &AuditRecord) -> Result<(), AuditError> {
+            let _ = self.started.try_send(());
+            // Ends at once when the test has dropped its end.
+            if let Ok(go_on) = self.go_on.lock() {
+                let _ = go_on.recv();
+            }
+            self.audit.record(record)
+        }
+
+        fn query(&self, query: &AuditQuery) -> Result<Vec<AuditRecord>, AuditError> {
+            self.audit.query(query)
+        }
+    }
+
+    /// A request that gave up while it waited does not run later. One that
+    /// had started completes and is audited.
+    #[tokio::test]
+    async fn an_operation_abandoned_in_the_queue_never_runs() -> R {
+        let audit = Arc::new(CaptureAudit::new());
+        let (started, has_started) = std::sync::mpsc::sync_channel(1);
+        let (go, go_on) = std::sync::mpsc::channel();
+        let mut fixture = Fixture::with_audit(Box::new(Held {
+            audit: Arc::clone(&audit),
+            started,
+            go_on: std::sync::Mutex::new(go_on),
+        }))?;
+        let (handle, thread) = fixture.spawn()?;
+        let confirm = |id| Operation::ConfirmCommit {
+            commit_id: detent_platform::privsep::proto::CommitId(id),
+        };
+
+        // Give up on the first only when the engine has started it.
+        {
+            let mut first = std::pin::pin!(handle.execute(confirm(1), who(), all()));
+            tokio::select! {
+                biased;
+                _ = &mut first => return Err("the engine was not held".into()),
+                () = std::future::ready(()) => {}
+            }
+            has_started.recv_timeout(std::time::Duration::from_secs(10))?;
+        }
+        assert!(abandon(&handle, confirm(2)).await.is_none());
+        drop(go);
+
+        // The engine answers this one after both.
+        handle.execute(Operation::ListModules, who(), all()).await?;
+        let commits: Vec<_> = audit.records().iter().map(|r| r.commit_id).collect();
+        assert!(commits.contains(&Some(1)), "{commits:?}");
+        assert!(!commits.contains(&Some(2)), "{commits:?}");
+
+        drop(handle);
+        thread.join()?;
+        fixture.finish()
     }
 
     #[test]

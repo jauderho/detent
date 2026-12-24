@@ -212,12 +212,19 @@ impl From<OpsError> for ApiError {
     }
 }
 
+/// How long a caller waits after [`EngineError::Busy`], in seconds.
+const ENGINE_BUSY_RETRY_SECS: u64 = 5;
+
 impl From<EngineError> for ApiError {
     /// An operation that failed keeps the operation layer's own id, so the
     /// web API renders the sentence the CLI renders for the same cause.
     fn from(error: EngineError) -> Self {
         match error {
             EngineError::Ops(ops_error) => Self::from(ops_error),
+            EngineError::Busy => Self {
+                retry_after_secs: Some(ENGINE_BUSY_RETRY_SECS),
+                ..Self::new(StatusCode::SERVICE_UNAVAILABLE, error.message_id())
+            },
             EngineError::Stopped => Self::new(StatusCode::SERVICE_UNAVAILABLE, error.message_id()),
         }
     }
@@ -322,6 +329,9 @@ mod tests {
 
     #[test]
     fn an_engine_failure_keeps_the_operation_layers_id() {
+        let busy = ApiError::from(EngineError::Busy).into_response();
+        assert_eq!(busy.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert!(busy.headers().contains_key(header::RETRY_AFTER));
         let stopped = ApiError::from(EngineError::Stopped);
         assert_eq!(stopped.status(), StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(stopped.message_id().as_str(), "web-engine-stopped");

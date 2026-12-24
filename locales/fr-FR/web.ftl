@@ -98,6 +98,7 @@ web-auth-user-unknown = il n'y a aucun utilisateur de ce nom.
 web-cert-renew-not-acme = le renouvellement nécessite `tls.bootstrap = "acme"` dans detent.toml.
 web-cert-renew-unavailable = le client acme n'a pas reçu la demande de renouvellement ; réessayez plus tard.
 web-denied-scope = cet identifiant ne porte pas la portée que cette action exige.
+web-engine-busy = trop d'opérations sont en attente ; réessayez dans un instant.
 web-engine-stopped = le moteur d'opérations ne tourne plus ; réessayez quand le service sera de retour.
 web-update-not-checked = aucune vérification de mise à jour n'a encore été faite sur cet hôte ; exécutez `detent update --check` en tant que root.
 web-request-malformed = le corps de la requête n'a pas la forme attendue par ce point d'accès.

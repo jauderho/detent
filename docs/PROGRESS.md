@@ -5,6 +5,16 @@ A running handoff log, so another agent can pick the work up cold.
 file is the rolling state**. Append a dated entry at the top of the log when a
 phase or a self-contained piece of work finishes.
 
+## 2026-12-24 - The engine queue has a limit
+
+- At most 64 operations wait for the engine. The next one answers `503`
+  `web-engine-busy` with `Retry-After`. Before, the queue had no limit.
+- An operation whose caller has gone is skipped when its turn comes. Before, a
+  write could run minutes after the request timed out. An operation that has
+  started still finishes.
+- The console reads the pending commit again after a failed apply or restore.
+  Before, a write whose request timed out rolled back with no banner shown.
+
 ## 2026-12-24 - Tests pin the updater's signature checks
 
 The mutation run of 2026-12-20 missed 125 of 635 mutants in `detent-update`.

@@ -274,6 +274,7 @@ web-tls-store-unreadable = не удалось прочитать `{$path}`: {$r
 web-tls-store-unwritable = не удалось подготовить `{$path}` к записи: {$reason}
 web-tls-store-write-failed = не удалось записать `{$path}`: {$reason}
 web-tls-acme-pem-rejected = выданный сертификат или ключ не являются пригодным PEM.
+web-engine-busy = слишком много операций в очереди; повторите попытку чуть позже.
 web-engine-stopped = механизм операций больше не работает; повторите попытку, когда служба вернётся.
 web-cert-renew-not-acme = для продления нужно `tls.bootstrap = "acme"` в detent.toml.
 web-cert-renew-unavailable = клиент acme не получил запрос на продление; повторите попытку позже.

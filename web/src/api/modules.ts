@@ -12,6 +12,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useStepUp } from '@/app/StepUp'
 import { useApiClient } from './ApiProvider'
 import type { ApiClient, ApiResult } from './client'
+import { PENDING_COMMIT_QUERY_KEY } from './commits'
 import { type ApiRequestError, unwrap } from './query'
 import type { components } from './schema'
 
@@ -132,6 +133,12 @@ export function useApplyModule(
     mutationFn: (body: ApplyRequest) => unwrap(stepUp(() => applyModule(client, id, body))),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: moduleQueryKey(id) })
+    },
+    // A request that timed out can still have changed the file and opened a
+    // commit-confirm window. Without this the window would close unseen. The
+    // module view is not read again here: that would discard unsaved edits.
+    onError: () => {
+      void queryClient.invalidateQueries({ queryKey: PENDING_COMMIT_QUERY_KEY })
     },
   })
 }
