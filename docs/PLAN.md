@@ -766,7 +766,7 @@ Both are commit-confirm modules. Network model is backend-neutral (interface →
 - [ ] VM-only checks (Phases 7 and 8): real NetworkManager, netplan with the networkd renderer, and networkd links; `d3-containers.md`; PROGRESS 2026-10-14, D3 acceptance.
 - [ ] VM-only check: `x-systemd.automount` (`d3-containers.md`).
 - [ ] VM-only check: `chrony` serving time (`d3-containers.md`).
-- [ ] VM-only check: the Landlock line of `detent doctor` (`d3-containers.md`).
+- [x] VM-only check: the Landlock line of `detent doctor` (`d3-containers.md`). Done 2026-12-24 (PROGRESS).
 - [ ] The v1.0.0 release; no release is cut yet (DECISIONS.md, Releases, 2026-10-14; `docs/RELEASING.md`).
 - [ ] The E16 real-install proof; it needs a published release (PROGRESS 2026-10-10, E16 template unit; DECISIONS.md E16).
 - [ ] Native-speaker review of the machine-drafted translations (`docs/TRANSLATING.md`).
