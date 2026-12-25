@@ -4,6 +4,11 @@
 **Target measured:** `aarch64-unknown-linux-musl`, `crypto-aws-lc` (the provider that
 succeeded in spike 1 and remains the ADR-002 default).
 
+**Removed 2026-12-24:** the `update-sigstore` feature and the `sigstore-probe`
+subcommand are gone from `spikes/xbuild`. detent has its own verifier (ADR-014),
+and the feature kept a vulnerable `rsa` in the lock file. The commands below add
+it again.
+
 ## Setup (exact commands)
 
 Feature selection was taken from <https://docs.rs/crate/sigstore/latest/features>

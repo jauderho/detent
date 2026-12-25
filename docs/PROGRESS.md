@@ -8,6 +8,12 @@ phase or a self-contained piece of work finishes.
 Entries up to 2026-10-14 are in [`PROGRESS_ARCHIVE.md`](PROGRESS_ARCHIVE.md),
 unchanged. Look there for an older item id or date.
 
+## 2026-12-24 - The cross-build spike has no advisories
+
+- `spikes/xbuild` no longer has the `sigstore` feature. detent has its own
+  verifier, and the feature kept a vulnerable `rsa` in the lock file.
+- `cargo audit` in `spikes/xbuild` reports nothing.
+
 ## 2026-12-24 - Rust 1.101 is the minimum
 
 - `rust-version` is 1.101 (owner). This replaces the note below that keeps 1.98.

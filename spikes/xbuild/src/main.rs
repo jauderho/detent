@@ -6,7 +6,6 @@
 //!   xbuild sandbox-probe    Linux sandbox checks: Landlock write restriction,
 //!                           seccomp allow-list + ptrace denial, no_new_privs,
 //!                           capability bounding-set drop.
-//!   xbuild sigstore-probe   Links the sigstore verifier (feature `update-sigstore`).
 //!
 //! Switches: none beyond the subcommand.
 
@@ -27,7 +26,6 @@ enum Cmd {
     Probe,
     SandboxProbe,
     SeccompAllowlist,
-    SigstoreProbe,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -41,7 +39,6 @@ fn main() {
         Cmd::Probe => probe(),
         Cmd::SandboxProbe => sandbox_probe(),
         Cmd::SeccompAllowlist => seccomp_allowlist(),
-        Cmd::SigstoreProbe => sigstore_probe(),
     }
 }
 
@@ -321,32 +318,4 @@ fn seccomp_allowlist() {
 #[cfg(not(target_os = "linux"))]
 fn sandbox_probe() {
     println!("sandbox-probe: Linux only");
-}
-
-#[cfg(feature = "update-sigstore")]
-fn sigstore_probe() {
-    use sigstore::bundle::verify::{policy, Verifier, VerificationPolicy};
-    let id = policy::Identity::new(
-        "https://github.com/jauderho/detent/.github/workflows/release.yml@refs/tags/v0.0.1",
-        "https://token.actions.githubusercontent.com",
-    );
-    // Force the policy trait object and the verifier type to be linked.
-    let _p: &dyn VerificationPolicy = &id;
-    let root = sigstore::trust::ManualTrustRoot::default();
-    let v = sigstore::bundle::verify::blocking::Verifier::new(Default::default(), root);
-    println!("sigstore: blocking verifier constructed = {}", v.is_ok());
-    if let Ok(v) = v {
-        // Link the full bundle verification path.
-        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let bundle: Result<sigstore::bundle::Bundle, _> = serde_json::from_str("{}");
-            bundle.map(|b| v.verify(std::io::Cursor::new(b"x"), b, &id, true).is_ok())
-        }));
-        println!("sigstore: verify path linked; bundle-parse result = {:?}", r.is_ok());
-    }
-    println!("SIGSTORE PROBE OK");
-}
-
-#[cfg(not(feature = "update-sigstore"))]
-fn sigstore_probe() {
-    println!("sigstore: feature not enabled");
 }
