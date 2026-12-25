@@ -8,6 +8,15 @@ phase or a self-contained piece of work finishes.
 Entries up to 2026-10-14 are in [`PROGRESS_ARCHIVE.md`](PROGRESS_ARCHIVE.md),
 unchanged. Look there for an older item id or date.
 
+## 2026-12-24 - The Landlock line of `doctor` on a real kernel
+
+- Checked on the test host, a VM with Ubuntu 26.10 and Linux 7.3.
+  `detent doctor` prints
+  `ok landlock: lockdown,capability,landlock,yama,apparmor,bpf,ima,evm`, and
+  `--json` gives the status `ok`.
+- This closes one VM-only item of PLAN Phase 12. The others change live
+  services or network settings, so they need the owner's approval.
+
 ## 2026-12-24 - The cross-build spike has no advisories
 
 - `spikes/xbuild` no longer has the `sigstore` feature. detent has its own
