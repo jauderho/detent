@@ -389,7 +389,7 @@ Spike 00 baseline (aarch64-musl, stripped, TLS+HTTP+ACME+argon2+mimalloc-secure,
 Rust: current stable (`rust-toolchain.toml` `channel = "stable"`, owner decision 2026-10-31), edition 2024,
 `resolver = "3"`. Use let-chains, `LazyLock`, `impl Trait` args, `NumBuffer`/`format_into`
 where formatting hot paths matter (1.98), `str::substr_range` where useful. MSRV = `rust-version`
-in `Cargo.toml` (1.98); no compatibility promises for older compilers.
+in `Cargo.toml` (1.101); no compatibility promises for older compilers.
 
 Lints (`[workspace.lints]`): `rust: unsafe_code = "forbid"` (overridden to `deny`+allow-listed
 in `detent-platform` and `detent-ffi`), `missing_docs = "warn"`, `clippy::all`, `clippy::pedantic`,
