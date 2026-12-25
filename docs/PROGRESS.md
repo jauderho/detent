@@ -8,6 +8,14 @@ phase or a self-contained piece of work finishes.
 Entries up to 2026-10-14 are in [`PROGRESS_ARCHIVE.md`](PROGRESS_ARCHIVE.md),
 unchanged. Look there for an older item id or date.
 
+## 2026-12-24 - Console package updates
+
+- Every direct package in `web/package.json` is at the newest version that is
+  at least 7 days old, except `typescript` (6.x, see `dependabot.yml`).
+- Biome 2.6 refuses a component defined inside a function, so seven test
+  components moved to module level. It also gives 10 warnings about selector
+  order in `index.css`. They do not fail the lint and are not fixed.
+
 ## 2026-12-24 - Rust 1.101 and compatible dependency updates
 
 - The workspace builds, tests and passes clippy with Rust 1.101.0.

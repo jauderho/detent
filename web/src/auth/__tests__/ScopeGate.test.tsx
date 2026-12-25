@@ -71,12 +71,12 @@ describe('useWriteGate', () => {
   })
 })
 
-describe('useWriteGate canWrite', () => {
-  function WriteFlag() {
-    const { canWrite } = useWriteGate()
-    return <div data-testid="canWrite">{canWrite ? 'yes' : 'no'}</div>
-  }
+function WriteFlag() {
+  const { canWrite } = useWriteGate()
+  return <div data-testid="canWrite">{canWrite ? 'yes' : 'no'}</div>
+}
 
+describe('useWriteGate canWrite', () => {
   it('is true for a session with the write scope', async () => {
     const stub = stubFetch([jsonResponse(sessionWith(['read', 'write']))])
     renderWithProviders(<WriteFlag />, { fetch: stub.fetch })
