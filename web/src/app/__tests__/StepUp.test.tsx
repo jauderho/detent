@@ -102,6 +102,11 @@ function reauthOk() {
   return ['POST /api/v1/auth/reauth', () => jsonResponse({ step_up_expires_in_secs: 300 })] as const
 }
 
+function Bare() {
+  useStepUp()
+  return null
+}
+
 describe('StepUpProvider', () => {
   it('asks for the password, then sends the request once more', async () => {
     const user = userEvent.setup()
@@ -246,10 +251,6 @@ describe('StepUpProvider', () => {
   })
 
   it('throws when useStepUp is called outside the provider', () => {
-    function Bare() {
-      useStepUp()
-      return null
-    }
     expect(() => render(<Bare />)).toThrow('useStepUp must be used inside <StepUpProvider>')
   })
 })
