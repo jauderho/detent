@@ -244,13 +244,13 @@ describe('AuthProvider — notices after sign-in', () => {
   })
 })
 
+function Consumer() {
+  const { status } = useAuth()
+  return <div>{status}</div>
+}
+
 describe('useAuth', () => {
   it('throws when used outside AuthProvider', () => {
-    function Consumer() {
-      const { status } = useAuth()
-      return <div>{status}</div>
-    }
-
     expect(() => render(<Consumer />)).toThrow('useAuth must be used inside <AuthProvider>')
   })
 })

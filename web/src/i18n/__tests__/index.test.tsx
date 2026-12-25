@@ -35,6 +35,14 @@ async function recordingErrors(body: () => Promise<void> | void): Promise<unknow
   return messages
 }
 
+let switchTo: (locale: AvailableLocale) => void = () => undefined
+
+/** Shows one translated string and hands the locale setter to the test. */
+function Probe() {
+  switchTo = useLocale().setLocale
+  return <span>{useLocalization().l10n.getString('nav-modules')}</span>
+}
+
 describe('negotiateLocales', () => {
   it('is the negotiation of the locales module', () => {
     expect(negotiateLocales(['de-AT', 'ja'])).toEqual(['de-DE', 'ja-JP'])
@@ -181,9 +189,6 @@ describe('AppLocalizationProvider', () => {
 
   it('waits for a stored locale to load, then shows it', async () => {
     localStorage.setItem('detent-locale', 'ja')
-    function Probe() {
-      return <span>{useLocalization().l10n.getString('nav-modules')}</span>
-    }
     render(
       <AppLocalizationProvider>
         <Probe />
@@ -194,11 +199,6 @@ describe('AppLocalizationProvider', () => {
   })
 
   it('keeps the old language until the new one is in', async () => {
-    let switchTo: (locale: AvailableLocale) => void = () => undefined
-    function Probe() {
-      switchTo = useLocale().setLocale
-      return <span>{useLocalization().l10n.getString('nav-modules')}</span>
-    }
     render(
       <AppLocalizationProvider>
         <Probe />
@@ -214,11 +214,6 @@ describe('AppLocalizationProvider', () => {
   })
 
   it('sets the page language to the locale on screen', async () => {
-    let switchTo: (locale: AvailableLocale) => void = () => undefined
-    function Probe() {
-      switchTo = useLocale().setLocale
-      return null
-    }
     render(
       <AppLocalizationProvider>
         <Probe />
@@ -249,20 +244,20 @@ describe('readLocale', () => {
   })
 })
 
+function LocaleDisplay() {
+  const { locale, setLocale } = useLocale()
+  return (
+    <>
+      <span data-testid="locale">{locale}</span>
+      <button type="button" onClick={() => setLocale('qps-ploc')}>
+        switch
+      </button>
+    </>
+  )
+}
+
 describe('useLocale', () => {
   it('persists locale changes to localStorage', async () => {
-    function LocaleDisplay() {
-      const { locale, setLocale } = useLocale()
-      return (
-        <>
-          <span data-testid="locale">{locale}</span>
-          <button type="button" onClick={() => setLocale('qps-ploc')}>
-            switch
-          </button>
-        </>
-      )
-    }
-
     render(<LocaleDisplay />)
     expect(screen.getByTestId('locale')).toHaveTextContent('en-US')
 
