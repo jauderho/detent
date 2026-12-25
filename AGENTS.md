@@ -280,7 +280,7 @@ coding in this repo:
 - `encoding/json/v2` over `encoding/json` for new code.
 - Run `go fix` regularly to apply new modernizers; use range-over-func iterators where they simplify traversal.
 
-### Rust (1.98+)
+### Rust (1.101+)
 
 - `?` for error propagation. No `.unwrap()` in non-test code.
 - `thiserror` for library errors; `anyhow` for binaries.

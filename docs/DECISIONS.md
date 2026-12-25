@@ -165,7 +165,8 @@ Format: `- <ITEM>: <question> — proposed: <default> — owner answer:`
   `rebuild-verify.yml` use stable too. Accepted: releases are no longer
   rebuildable byte for byte after stable moves on (`rebuild-verify.yml`
   matches only while the release's stable is current); the ADR-011 toolchain
-  cooldown is dropped. MSRV stays `rust-version = "1.98"` in `Cargo.toml`.
+  cooldown is dropped. MSRV: `rust-version` in
+  `Cargo.toml`, 1.101 since 2026-12-24 (owner).
 - No P-256 (owner, 2026-12-24): use P-384 in its place. Applies to the
   bootstrap certificate, the ACME certificate key and the TLS key exchange of
   the server. Not possible where another party fixes the curve: the ACME

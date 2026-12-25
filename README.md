@@ -14,7 +14,7 @@ The web console is compiled into the binary.
 
 ## Install
 
-Requires Rust 1.98+. [`bun`](https://bun.com) is needed only to build the web
+Requires Rust 1.101+. [`bun`](https://bun.com) is needed only to build the web
 console.
 
 ```bash

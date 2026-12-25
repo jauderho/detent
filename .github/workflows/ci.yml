@@ -24,11 +24,11 @@ permissions:
 
 env:
   # rust-toolchain.toml follows stable (owner decision 2026-10-31,
-  # DECISIONS.md). The ubuntu-26.04 image provisions `stable-*`
-  # (install-rust.sh: `--default-toolchain=stable`). RUSTUP_TOOLCHAIN
-  # outranks rust-toolchain.toml, so every cargo/rustc/rustup step uses
-  # the preinstalled stable and does not download the file's extra
-  # components; the jobs that need one add it.
+  # DECISIONS.md). The ubuntu-26.04 image has a `stable` toolchain, but it
+  # can be weeks old, so each job that runs cargo updates it first.
+  # RUSTUP_TOOLCHAIN outranks rust-toolchain.toml, so every
+  # cargo/rustc/rustup step uses that stable and does not download the
+  # file's extra components; the jobs that need one add it.
   RUSTUP_TOOLCHAIN: stable
 
 jobs:
@@ -90,6 +90,9 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: Update Rust to the current stable
+        run: rustup update stable --no-self-update
 
       # clippy/rustfmt are requested by rust-toolchain.toml but only rustfmt
       # is listed under the image README's "Packages"; idempotent no-op when
@@ -255,6 +258,9 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
+      - name: Update Rust to the current stable
+        run: rustup update stable --no-self-update
+
       - name: Cache cargo
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
@@ -287,6 +293,9 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
+      - name: Update Rust to the current stable
+        run: rustup update stable --no-self-update
+
       - name: Cache cargo
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
@@ -317,6 +326,9 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: Update Rust to the current stable
+        run: rustup update stable --no-self-update
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -384,7 +396,10 @@ jobs:
         with:
           persist-credentials: false
 
-      # Same preinstalled stable as `rust`; clippy is not listed in the
+      - name: Update Rust to the current stable
+        run: rustup update stable --no-self-update
+
+      # Same stable as `rust`; clippy is not listed in the
       # image README, so ensure it before the Clippy step below.
       - name: rustup component add clippy
         run: rustup component add clippy
@@ -482,6 +497,9 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: Update Rust to the current stable
+        run: rustup update stable --no-self-update
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -628,6 +646,9 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Update Rust to the current stable
+        run: rustup update stable --no-self-update
+
       # Installed as a binary, not cargo-deny-action: that action builds a
       # Docker image from Docker Hub when the job starts, and the anonymous
       # pull limit failed this job.
@@ -679,6 +700,9 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: Update Rust to the current stable
+        run: rustup update stable --no-self-update
 
       # llvm-tools-preview backs `cargo llvm-cov` via rust-toolchain.toml
       # but is not in the image README; idempotent no-op when present.
@@ -887,7 +911,10 @@ jobs:
         with:
           persist-credentials: false
 
-      # Preinstalled stable (via workflow RUSTUP_TOOLCHAIN) plus the musl
+      - name: Update Rust to the current stable
+        run: rustup update stable --no-self-update
+
+      # Current stable (via workflow RUSTUP_TOOLCHAIN) plus the musl
       # cross target.
       - name: rustup target add aarch64-unknown-linux-musl
         run: rustup target add aarch64-unknown-linux-musl

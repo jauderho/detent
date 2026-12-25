@@ -8,6 +8,12 @@ phase or a self-contained piece of work finishes.
 Entries up to 2026-10-14 are in [`PROGRESS_ARCHIVE.md`](PROGRESS_ARCHIVE.md),
 unchanged. Look there for an older item id or date.
 
+## 2026-12-24 - Rust 1.101 is the minimum
+
+- `rust-version` is 1.101 (owner). This replaces the note below that keeps 1.98.
+- The Linux CI jobs that run cargo update to the current stable first. The
+  runner image still has 1.100.1.
+
 ## 2026-12-24 - Console package updates
 
 - Every direct package in `web/package.json` is at the newest version that is
