@@ -3809,8 +3809,9 @@ mod tests {
         // Two descriptors with the same id: the allow-list refuses, and the
         // failure must surface as a startable-session error, not a panic.
         let descriptor = crate::tests_support::descriptor(Path::new("/etc/hosts"));
+        let state = tempfile::TempDir::new()?;
         let settings = Settings {
-            state_root: PathBuf::from("/tmp/detent-cli-test"),
+            state_root: state.path().to_path_buf(),
             config_path: PathBuf::from(DEFAULT_CONFIG_PATH),
         };
         let err = Session::start(
